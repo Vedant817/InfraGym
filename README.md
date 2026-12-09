@@ -892,72 +892,83 @@ system-design-evaluator/
 
 ## Prerequisites
 
-Make sure the following are installed:
-
 ```text
-Java 17+
+Java 21+
 Node.js 20+
 Docker
 Docker Compose
-Maven
 ```
 
----
+## The fast path: everything in containers
 
-## Start Infrastructure
+```bash
+cp .env.example .env          # then set real credentials; nothing has a default
+docker compose -f docker-compose.yml -f docker-compose.services.yml up -d --build
+```
+
+This starts the infrastructure (Kafka, PostgreSQL + pgvector, MongoDB, Valkey),
+every Spring service and the Next.js frontend. Open `http://localhost:3000`,
+create an account, and solve your first problem.
+
+## The development path: infrastructure in Docker, services on the host
 
 ```bash
 docker compose up -d
+./mvnw -DskipTests package
+infrastructure/dev/start-services.sh      # reads .env, waits for every health check
+cd frontend && npm install && npm run dev
 ```
 
-This starts the infrastructure dependencies:
+On Windows, if Docker Engine is newer than the Docker client library a test
+bundles, Testcontainers 1.21.4 negotiates the API version itself; nothing else is
+needed. `infrastructure/dev/stop-services.sh` stops the host-run services.
 
-```text
-Kafka
-PostgreSQL
-MongoDB
-Valkey
+## Accounts
+
+- Public registration creates ordinary users. Sign in at the frontend and the
+  session is a short-lived signed token, not a stored password.
+- Reviewer access is provisioned, never claimed: set
+  `ARCHFORGE_AUTH_BOOTSTRAP_ADMIN_USER` / `..._PASSWORD` (or promote a row
+  explicitly). A registered username can never mint itself an administrator.
+- HTTP Basic remains for service accounts (`ARCHFORGE_SECURITY_USER`, `ADMIN_USER`,
+  `COMPILE_USER`); those usernames are reserved from registration.
+
+## Ports
+
+| Service | Port | | Service | Port |
+| --- | --- | --- | --- | --- |
+| Frontend | 3000 | | Graph compiler | 8081 |
+| API gateway | 8080 | | Simulation engine | 8082 |
+| Telemetry aggregator | 8083 | | AI evaluator | 8084 |
+| Design service | 8085 | | Canvas session | 8086 |
+| Kafka | 19092 | | PostgreSQL | 15432 |
+| Valkey | 16379 | | MongoDB | 17017 |
+
+## Validation
+
+```bash
+./mvnw verify                 # every backend module, including Testcontainers
+cd frontend && npm run typecheck && npm run lint && npm test && npm run build
+k6 run infrastructure/loadtest/api.js   # optional read-path load profile
 ```
 
 ---
 
-## Start Backend Services
+# 🧑‍💻 The product today
 
-Each Spring Boot service can be started independently.
+What the platform actually does, beyond the architecture below:
 
-```bash
-cd services/api-gateway
-./mvnw spring-boot:run
-```
-
-Similarly:
-
-```bash
-cd services/graph-compiler
-./mvnw spring-boot:run
-```
-
-```bash
-cd services/simulation-engine
-./mvnw spring-boot:run
-```
-
-```bash
-cd services/ai-evaluator
-./mvnw spring-boot:run
-```
-
----
-
-## Start Frontend
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-The application can then be accessed through the local development server.
+- **Accounts and sessions** -- registration, sign-in, signed expiring tokens,
+  reserved service identities, per-account brute-force throttling.
+- **A problem library** -- curated system-design problems with statements,
+  constraints, starter topologies and rubrics; anyone may propose one and a
+  reviewer publishes it.
+- **Scored submissions** -- a design is compiled, simulated and evaluated, then
+  scored against the problem's rubric (latency, error rate, required components,
+  redundancy, evaluator quality), with every criterion's observed value shown.
+- **Leaderboards** -- best score per user per problem, and a global ranking.
+- **The full pipeline** -- visual canvas, conditional saves, Kafka, simulation,
+  aggregation, evaluation and an audited run history.
 
 ---
 

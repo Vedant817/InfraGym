@@ -57,8 +57,8 @@ services:
       args:
         SERVICE: simulation-engine
         PORT: 8082
-    ports:
-      - "${SIMULATION_ENGINE_PORT:-8082}:8082"
+    # No host port: it is a Kafka worker, reached by no client, and publishing
+    # one would make `--scale simulation-engine=4` fail on a port collision.
     environment:
       <<: *kafka-env
       SERVER_PORT: 8082
