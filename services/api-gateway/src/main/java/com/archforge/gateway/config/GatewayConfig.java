@@ -14,7 +14,10 @@ public class GatewayConfig {
     @Bean
     public RouteLocator gatewayRoutes(RouteLocatorBuilder builder,
                                       RedisRateLimiter rateLimiter,
+                                      @org.springframework.beans.factory.annotation.Qualifier("userKeyResolver")
                                       KeyResolver userKeyResolver,
+                                      @org.springframework.beans.factory.annotation.Qualifier("clientAddressKeyResolver")
+                                      KeyResolver clientAddressKeyResolver,
                                       @Value("${gateway.targets.graph-compiler}") String compiler,
                                       @Value("${gateway.targets.canvas-session}") String canvas,
                                       @Value("${gateway.targets.ai-evaluator}") String evaluator,
@@ -27,6 +30,9 @@ public class GatewayConfig {
                 userKeyResolver, "/api/v1/session/**");
         addRoute(routes, "ai-evaluator", evaluator, "ai-evaluator", rateLimiter,
                 userKeyResolver, "/api/v1/evaluate/**");
+        // Public session routes: no principal exists yet, so the budget is per address.
+        addRoute(routes, "auth", design, "design-service", rateLimiter,
+                clientAddressKeyResolver, "/api/v1/auth/**");
         addRoute(routes, "design-service", design, "design-service", rateLimiter,
                 userKeyResolver, "/api/v1/designs/**", "/api/v1/submissions/**",
                 "/api/v1/problems/**", "/api/v1/problems", "/api/v1/leaderboard",

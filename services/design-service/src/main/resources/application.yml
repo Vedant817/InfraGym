@@ -80,6 +80,14 @@ archforge:
       evaluation-lifecycle: ${TOPIC_EVALUATION_LIFECYCLE:evaluation.lifecycle}
   design:
     consumer-group: ${ARCHFORGE_DESIGN_CONSUMER_GROUP:design-service-group}
+  auth:
+    # Signs the Bearer tokens the gateway also verifies. Required for account
+    # sign-in; a blank or short secret makes register/login answer 503 rather
+    # than issuing a token anyone could forge.
+    secret: ${ARCHFORGE_AUTH_SECRET:}
+    token-ttl: ${ARCHFORGE_AUTH_TOKEN_TTL:12h}
+    # Comma-separated usernames that receive the ADMIN role in their token.
+    admin-users: ${ARCHFORGE_AUTH_ADMIN_USERS:}
   security:
     # No working defaults. If these are absent the service refuses to start rather than
     # falling back to something guessable -- this service holds every user's designs and

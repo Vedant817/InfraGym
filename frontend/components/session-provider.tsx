@@ -27,6 +27,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const credentials = parseSession(raw);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [registering, setRegistering] = useState(false);
 
   const persist = useCallback((next: StoredSession | null) => {
     writeRaw(next ? JSON.stringify(next) : "");
@@ -39,18 +40,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
-    const username = String(data.get("username") ?? "");
+    const username = String(data.get("username") ?? "").trim();
     const password = String(data.get("password") ?? "");
-    if (username.includes(":")) { setError("The username cannot contain a colon."); return; }
-    const bytes = new TextEncoder().encode(`${username}:${password}`);
-    const authorization = `Basic ${btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))}`;
+    const displayName = String(data.get("displayName") ?? "").trim();
     setPending(true); setError("");
     try {
-      // Verified against the API before it is stored, so a wrong password never
-      // persists and a reload does not restore a session that cannot authenticate.
-      await api.designs(authorization);
+      // The token is obtained from the server before anything is stored, so a wrong
+      // password never persists and a reload cannot restore a session that cannot
+      // authenticate. The password itself is never stored.
+      const session = registering
+        ? await api.register(username, password, displayName)
+        : await api.login(username, password);
       form.reset();
-      persist({ authorization, username });
+      persist({ authorization: `Bearer ${session.token}`, username: session.user.username });
     } catch (reason) { setError(message(reason)); }
     finally { setPending(false); }
   }
@@ -58,15 +60,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   if (!credentials) return (
     <section className="sign-in panel" aria-labelledby="sign-in-title">
       <p className="eyebrow">ArchForge / engineering workspace</p>
-      <h1 id="sign-in-title">Open your design workspace</h1>
-      <p>Sign in with your design-service account to edit topologies and inspect simulation runs.</p>
+      <h1 id="sign-in-title">{registering ? "Create your account" : "Open your design workspace"}</h1>
+      <p>{registering
+        ? "An account keeps your designs, runs and scores together."
+        : "Sign in to edit topologies, solve problems and inspect simulation runs."}</p>
       <form onSubmit={signIn} className="stack">
-        <label>Username<input name="username" autoComplete="username" required disabled={pending} /></label>
-        <label>Password<input name="password" type="password" autoComplete="current-password" required disabled={pending} /></label>
+        <label>Username<input name="username" autoComplete="username" required minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9_\-]{2,31}" title="3-32 letters, digits, underscores or dashes" disabled={pending} /></label>
+        {registering && <label>Display name (optional)<input name="displayName" autoComplete="nickname" maxLength={128} disabled={pending} /></label>}
+        <label>Password<input name="password" type="password" autoComplete={registering ? "new-password" : "current-password"} required minLength={registering ? 10 : undefined} disabled={pending} /></label>
+        {registering && <p className="muted">At least 10 characters. Length matters more than symbols.</p>}
         {error && <p className="notice error" role="alert">{error}</p>}
-        <button className="primary" disabled={pending}>{pending ? "Signing in…" : "Sign in"}</button>
+        <button className="primary" disabled={pending}>
+          {pending ? (registering ? "Creating…" : "Signing in…") : (registering ? "Create account" : "Sign in")}
+        </button>
       </form>
-      <p className="muted">Credentials are kept in this tab&apos;s session storage, so a refresh or a deep link keeps you signed in. Closing the tab ends the session.</p>
+      <button className="text-button" onClick={() => { setRegistering((current) => !current); setError(""); }} disabled={pending}>
+        {registering ? "I already have an account" : "No account? Create one"}
+      </button>
+      <p className="muted">Your session is a short-lived signed token kept in this tab&apos;s session storage, so a refresh or a deep link keeps you signed in. Closing the tab ends the session.</p>
     </section>
   );
   return <SessionContext.Provider value={{ ...credentials, signOut }}>

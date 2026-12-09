@@ -275,6 +275,12 @@ export interface GlobalLeaderboardRow {
 
 export interface CatalogStats { published: number; inReview: number; draft: number }
 
+/** The signed-in account, as the design service reports it. */
+export interface AuthUser { username: string; displayName: string | null; role: string }
+
+/** A token session. `token` is sent as `Authorization: Bearer <token>`. */
+export interface AuthSession { token: string; tokenType: string; expiresAt: string; user: AuthUser }
+
 /** What a contributor sends to create or rewrite a problem. */
 export interface ProblemProposalRequest {
   title: string;

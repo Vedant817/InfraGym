@@ -20,6 +20,11 @@ export function allowedRoute(parts: string[], method: string): boolean {
   if (resource === "leaderboard") {
     return parts.length === 1 && method === "GET";
   }
+  if (resource === "auth") {
+    if (parts.length !== 2) return false;
+    if (resourceId === "login" || resourceId === "register") return method === "POST";
+    return resourceId === "me" && method === "GET";
+  }
   if (resource !== "submissions" || method !== "GET") return false;
   if (parts.length === 1) return true;
   if (!resourceId) return false;

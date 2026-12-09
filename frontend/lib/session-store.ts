@@ -3,36 +3,21 @@
  *
  * `sessionStorage`, chosen deliberately over the two alternatives.
  *
- * Memory only (the previous behaviour) means a refresh or a deep link logs the user
- * out with no way back, which is the defect this replaces.
+ * Memory only means a refresh or a deep link logs the user out with no way back.
+ * `localStorage` would survive too, but it persists indefinitely and is shared by every
+ * tab of the origin, so a session would outlive the browsing session by weeks.
+ * `sessionStorage` is scoped to the tab and dies with it.
  *
- * `localStorage` would also survive a refresh, but it persists indefinitely and is
- * shared by every tab of the origin, so a signed-in credential would outlive the
- * browsing session by weeks. `sessionStorage` is scoped to the tab and dies with it.
+ * What is stored is a short-lived signed Bearer token, not the user's password. It is
+ * still readable by any JavaScript on the origin (an XSS, a hostile extension, a
+ * compromised dependency), which is why it expires and why the server never treats it
+ * as more than one session. An `HttpOnly` cookie would be strictly better against
+ * script; that needs the proxy to own a server-side session, and until it does this is
+ * the narrowest place a token can live and still be attached to requests.
  *
- * The tradeoff, stated plainly: this holds a Basic-auth credential — which is the
- * user's actual password, base64-encoded rather than encrypted — in storage readable
- * by any JavaScript on the origin. An attacker who can run script here (an XSS in
- * this app, a hostile browser extension, a compromised dependency) gets the
- * credential outright, and would not need to wait for the user to sign in. That is
- * strictly worse than an `HttpOnly` cookie, which script cannot read at all.
- *
- * `sessionStorage` does not mitigate that: both web storages are equally readable by
- * script already running on the page. It is chosen for its *lifetime*, not for any
- * protection against script.
- *
- * Why not a cookie then: the gateway authenticates each request from an
- * `Authorization` header that the browser attaches, so the credential has to be
- * reachable by JavaScript in order to be forwarded at all. An `HttpOnly` cookie
- * cannot be read and re-sent, and this app has no server-side session of its own to
- * fall back to. Storing the credential is the only option that preserves the existing
- * per-request header model, and `sessionStorage` is the narrowest one available.
- *
- * The real fix is a server-issued `HttpOnly; Secure; SameSite` session cookie, which
- * requires a session endpoint in the gateway. Until that exists the exposure above is
- * the price. It is why a session is only ever written after sign-in has succeeded
- * against the API, and why a stored entry that does not look like a Basic credential
- * is discarded rather than sent.
+ * The entry is validated rather than trusted: a truncated write, a tampered value or an
+ * entry from the Basic-auth era yields the sign-in form instead of a request with a
+ * broken header.
  */
 
 export const SESSION_KEY = "archforge.session";
@@ -40,23 +25,17 @@ export const SESSION_KEY = "archforge.session";
 export interface StoredSession { authorization: string; username: string }
 
 const EMPTY = "";
+const BEARER = "Bearer ";
 
-/**
- * The stored session, or null when there is nothing usable to restore.
- *
- * Validated rather than trusted: a truncated write, a tampered value, or an entry from
- * an older format yields the sign-in form instead of a request with a broken
- * `Authorization` header. A non-string `authorization` or one that is not a Basic
- * credential is rejected here rather than forwarded to the gateway.
- */
+/** The stored session, or null when there is nothing usable to restore. */
 export function parseSession(raw: string | null | undefined): StoredSession | null {
   if (!raw) return null;
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { return null; }
   if (!parsed || typeof parsed !== "object") return null;
   const { authorization, username } = parsed as Partial<StoredSession>;
-  if (typeof authorization !== "string" || !authorization.startsWith("Basic ")) return null;
-  if (authorization.length <= "Basic ".length) return null;
+  if (typeof authorization !== "string" || !authorization.startsWith(BEARER)) return null;
+  if (authorization.length <= BEARER.length) return null;
   if (typeof username !== "string" || !username) return null;
   return { authorization, username };
 }

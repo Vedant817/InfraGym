@@ -1,4 +1,4 @@
-import type { CatalogStats, CreateDesignRequest, DesignDetail, DesignSummary, Evaluation, GlobalLeaderboardRow, LatencyWindow, LeaderboardRow, Measurements, ProblemDetail, ProblemProposalRequest, ProblemSummary, SaveTopologyRequest, ScenarioOption, Submission, SubmissionDetail, SubmitRequest } from "./contracts";
+import type { AuthSession, AuthUser, CatalogStats, CreateDesignRequest, DesignDetail, DesignSummary, Evaluation, GlobalLeaderboardRow, LatencyWindow, LeaderboardRow, Measurements, ProblemDetail, ProblemProposalRequest, ProblemSummary, SaveTopologyRequest, ScenarioOption, Submission, SubmissionDetail, SubmitRequest } from "./contracts";
 
 export class ApiError extends Error {
   public status: number;
@@ -9,9 +9,21 @@ export class ApiError extends Error {
     this.storedRevision = storedRevision; this.reloadRequired = reloadRequired;
   }
 }
-export async function request<T>(authorization: string, path: string, options: RequestInit = {}): Promise<T> {
+/**
+ * One request through the same-origin proxy.
+ *
+ * `authorization` is null only for the two public auth routes; every other call
+ * passes the session's header. The header is omitted rather than set empty so the
+ * gateway sees an unauthenticated request and answers 401, not a malformed one.
+ */
+export async function request<T>(authorization: string | null, path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
-    ...options, cache: "no-store", headers: { "Content-Type": "application/json", ...options.headers, Authorization: authorization },
+    ...options, cache: "no-store",
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+      ...(authorization ? { Authorization: authorization } : {}),
+    },
   });
   if (!response.ok) {
     let detail = "";
@@ -49,6 +61,10 @@ export async function request<T>(authorization: string, path: string, options: R
 }
 const id = encodeURIComponent;
 export const api = {
+  // The only calls made without a session: they are how a session is obtained.
+  login: (username: string, password: string) => request<AuthSession>(null, "/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
+  register: (username: string, password: string, displayName: string) => request<AuthSession>(null, "/auth/register", { method: "POST", body: JSON.stringify({ username, password, displayName: displayName || null }) }),
+  me: (auth: string, signal?: AbortSignal) => request<AuthUser>(auth, "/auth/me", { signal }),
   scenarios: (auth: string, signal?: AbortSignal) => request<ScenarioOption[]>(auth, "/designs/scenarios", { signal }),
   designs: (auth: string, signal?: AbortSignal) => request<DesignSummary[]>(auth, "/designs", { signal }),
   design: (auth: string, designId: string, signal?: AbortSignal) => request<DesignDetail>(auth, `/designs/${id(designId)}`, { signal }),

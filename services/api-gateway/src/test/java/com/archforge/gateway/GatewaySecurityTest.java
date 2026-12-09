@@ -1,7 +1,9 @@
 package com.archforge.gateway;
 
+import com.archforge.contracts.auth.JwtCodec;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,7 +35,8 @@ import static org.mockito.Mockito.verify;
         "archforge.security.compile-user=compiler", "archforge.security.compile-password=compiler-test-password",
         "archforge.security.user=designer", "archforge.security.password=designer-test-password",
         "archforge.security.operator-admin-user=operator", "archforge.security.operator-admin-password=operator-test-password",
-        "management.health.redis.enabled=false"
+        "management.health.redis.enabled=false",
+        "archforge.auth.secret=test-secret-that-is-long-enough-for-hs256"
 })
 @Import(GatewaySecurityTest.CaptureConfiguration.class)
 class GatewaySecurityTest {
@@ -68,6 +71,32 @@ class GatewaySecurityTest {
     }
 
     @Test
+    void aSignedBearerTokenAuthenticates() {
+        String token = JwtCodec.issue(new JwtCodec.Claims("token-user", "USER", "Token User",
+                Instant.now(), Instant.now().plusSeconds(600)),
+                "test-secret-that-is-long-enough-for-hs256");
+        client.get().uri("/api/v1/designs/header-check")
+                .header("Authorization", "Bearer " + token)
+                .exchange().expectStatus().isOk();
+        verify(limiter).isAllowed("design-service", "token-user");
+    }
+
+    @Test
+    void aForgedOrExpiredBearerTokenIsRejected() {
+        String expired = JwtCodec.issue(new JwtCodec.Claims("token-user", "USER", null,
+                Instant.now().minusSeconds(7200), Instant.now().minusSeconds(3600)),
+                "test-secret-that-is-long-enough-for-hs256");
+        for (String token : new String[]{"not.a.token", expired,
+                JwtCodec.issue(new JwtCodec.Claims("token-user", "USER", null,
+                        Instant.now(), Instant.now().plusSeconds(600)),
+                        "another-secret-that-is-long-enough")}) {
+            client.get().uri("/api/v1/designs/header-check")
+                    .header("Authorization", "Bearer " + token)
+                    .exchange().expectStatus().isUnauthorized();
+        }
+    }
+
+    @Test
     void healthIsPublicButActuatorRoutesRequireAnAdministrator() {
         client.get().uri("/actuator/health").exchange().expectStatus().isOk()
                 .expectBody().jsonPath("$.status").isEqualTo("UP")
@@ -79,7 +108,7 @@ class GatewaySecurityTest {
         client.get().uri("/actuator/gateway/routes")
                 .headers(h -> h.setBasicAuth("operator", "operator-test-password"))
                 .exchange().expectStatus().isOk().expectBody()
-                .jsonPath("$.length()").isEqualTo(6);
+                .jsonPath("$.length()").isEqualTo(7);
         client.post().uri("/actuator/gateway/refresh")
                 .headers(h -> h.setBasicAuth("operator", "operator-test-password"))
                 .exchange().expectStatus().isForbidden();

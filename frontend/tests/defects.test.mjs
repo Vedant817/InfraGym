@@ -275,9 +275,11 @@ test("pre-flight blocks exactly what the compiler blocks, and advises on the res
 // ---------------------------------------------------------------------------------
 
 test("a stored session is restored after a refresh", () => {
-  // The exact entry the provider writes on a successful sign-in.
-  const stored = JSON.stringify({ authorization: "Basic cWE6cWE=", username: "qa" });
-  assert.deepEqual(parseSession(stored), { authorization: "Basic cWE6cWE=", username: "qa" });
+  // The exact entry the provider writes on a successful sign-in: a Bearer
+  // token, never the password.
+  const stored = JSON.stringify({ authorization: "Bearer header.payload.signature", username: "qa" });
+  assert.deepEqual(parseSession(stored),
+    { authorization: "Bearer header.payload.signature", username: "qa" });
 });
 
 test("the server render claims no session, so hydration cannot mismatch", () => {
@@ -291,10 +293,11 @@ test("an unusable or tampered storage entry is discarded, not forwarded", () => 
   for (const raw of [
     null, "", "not json", "null", "[]", '"a string"', "42",
     JSON.stringify({ username: "qa" }),
-    JSON.stringify({ authorization: "Bearer token", username: "qa" }),
-    JSON.stringify({ authorization: "Basic ", username: "qa" }),
-    JSON.stringify({ authorization: "Basic cWE6cWE=" }),
-    JSON.stringify({ authorization: "Basic cWE6cWE=", username: "" }),
+    JSON.stringify({ authorization: "Bearer ", username: "qa" }),
+    // The Basic-auth era entry would put a password in storage; it is not restored.
+    JSON.stringify({ authorization: "Basic cWE6cWE=", username: "qa" }),
+    JSON.stringify({ authorization: "Bearer token" }),
+    JSON.stringify({ authorization: "Bearer token", username: "" }),
     JSON.stringify({ authorization: 42, username: "qa" }),
   ]) {
     assert.equal(parseSession(raw), null, `expected no session from ${JSON.stringify(raw)}`);

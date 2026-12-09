@@ -79,6 +79,9 @@ public class SecurityConfig {
                         .pathMatchers(HttpMethod.GET, "/actuator/**").hasRole("ADMIN")
                         // No actuator mutations, even with an administrator credential.
                         .pathMatchers("/actuator/**").denyAll()
+                        // The only public API routes: obtaining a session. Everything
+                        // else, including the problem catalog, requires a principal.
+                        .pathMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/register").permitAll()
                         .pathMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .anyExchange().authenticated())
                 .httpBasic(Customizer.withDefaults())

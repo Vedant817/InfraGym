@@ -45,6 +45,10 @@ gateway:
     allowed-origins: ${GATEWAY_ALLOWED_ORIGINS:http://localhost:3000}
 
 archforge:
+  auth:
+    # Signs the Bearer tokens the design service issues. Same value on both
+    # services; a blank or short secret simply disables Bearer authentication.
+    secret: ${ARCHFORGE_AUTH_SECRET:}
   security:
     # Same Basic credentials as downstream; never a working default.
     # Empty configuration starts with no users and denies protected requests.

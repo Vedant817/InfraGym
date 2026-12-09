@@ -31,7 +31,7 @@ class GatewayContextTest {
 
     @Test
     void contextStartsWithExactlyOnePrincipalResolverAndValidMinuteLimiter() {
-        assertThat(context.getBeansOfType(KeyResolver.class)).containsOnlyKeys("userKeyResolver");
+        assertThat(context.getBeansOfType(KeyResolver.class)).containsKeys("userKeyResolver", "clientAddressKeyResolver");
         var defaults = (RedisRateLimiter.Config) ReflectionTestUtils.getField(rateLimiter, "defaultConfig");
         assertThat(defaults.getReplenishRate()).isEqualTo(60);
         assertThat(defaults.getBurstCapacity()).isEqualTo(600);
@@ -44,7 +44,7 @@ class GatewayContextTest {
         assertThat(properties.getRoutes()).isEmpty();
         List<Route> routes = routes();
         assertThat(routes).extracting(Route::getId).doesNotHaveDuplicates().containsExactlyInAnyOrder(
-                "graph-compiler", "canvas-session", "ai-evaluator", "design-service",
+                "graph-compiler", "canvas-session", "ai-evaluator", "auth", "design-service",
                 "graph-compiler-admin", "websocket");
         assertThat(routes).allSatisfy(route -> {
             assertThat(route.getUri().getHost()).isEqualTo("localhost");

@@ -3,12 +3,13 @@
 The App Router pages use the API gateway through a same-origin, allowlisted
 `/api/v1/[...path]` Route Handler. Set `API_GATEWAY_URL` in `.env.local` for a remote
 gateway; the default is `http://localhost:8080`. Run `npm run dev` (Next.js defaults
-to port 3000; use `npm run dev -- --port <port>` to override). Sign in with a real Basic-auth
-account. Credentials survive a refresh in the tab's `sessionStorage` and are forwarded per
-request. See `lib/session-store.ts` for the security tradeoff, which is a real one:
-the value stored is the user's actual password, base64-encoded rather than encrypted,
-and any script on the origin can read it. Use HTTPS when hosting this application.
-There is no runtime fixture source.
+to port 3000; use `npm run dev -- --port <port>` to override). Sign in with a registered
+account, or create one from the same form. Sign-in exchanges the credentials for a
+short-lived signed Bearer token (`POST /api/v1/auth/login`), and only the token survives a
+refresh in the tab's `sessionStorage`; the password is never stored. See
+`lib/session-store.ts` for the remaining tradeoff: any script on the origin can read the
+token, which is why it expires. Use HTTPS when hosting this application. There is no
+runtime fixture source.
 
 ## Component names
 
@@ -135,8 +136,8 @@ All paths below are relative to `frontend/`.
 | `app/designs/[id]/page.tsx` | Design detail route with awaited params and server metadata. |
 | `app/submissions/page.tsx` | Run history route. |
 | `app/submissions/[id]/page.tsx` | Run inspection route with awaited params and server metadata. |
-| `app/api/v1/[...path]/route.ts` | Same-origin authenticated gateway proxy, forwarding conditional headers and ETags. |
-| `components/session-provider.tsx` | Basic sign-in, tab-memory credentials, and sign-out. |
+| `app/api/v1/[...path]/route.ts` | Same-origin gateway proxy, forwarding credentials, conditional headers and ETags; the auth routes are the only public ones. |
+| `components/session-provider.tsx` | Sign-in and registration, tab-memory token session, and sign-out. |
 | `components/resource-state.tsx` | Explicit loading, retryable error, and empty states. |
 | `components/design-list.tsx` | Persisted design table and create form. |
 | `components/design-workspace.tsx` | Revision-aware saves, unsaved-edit protection, submission, and deletion. |
@@ -152,8 +153,8 @@ All paths below are relative to `frontend/`.
 | `components/results/evaluation-panel.tsx` | Arithmetic score, degradation reason, thresholds, findings, evidence, and recommendations. |
 | `lib/contracts.ts` | Explicit API request and response types and wire topology types. |
 | `lib/naming.ts` | Resolves component names for measurements, bottlenecks and findings. |
-| `lib/session-store.ts` | Session persistence, its validation, and the security tradeoff. |
-| `lib/api.ts` | Typed endpoint clients, Basic auth forwarding, and HTTP error handling. |
+| `lib/session-store.ts` | Bearer-token persistence, its validation, and the security tradeoff. |
+| `lib/api.ts` | Typed endpoint clients, credential forwarding (Bearer or Basic), and HTTP error handling. |
 | `lib/proxy-policy.ts` | Verified endpoint/method allowlist. |
 | `lib/topology.ts` | Wire component palette, parameter parsing, and lossless topology serialization. |
 | `lib/format.ts` | Unknown-safe measurements, rate formatting, timestamps, and terminal states. |

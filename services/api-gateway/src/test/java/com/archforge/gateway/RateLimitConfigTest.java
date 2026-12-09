@@ -48,6 +48,14 @@ class RateLimitConfigTest {
     }
 
     @Test
+    void anUnauthenticatedRequestIsLimitedByItsSocketAddress() {
+        var exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/api/v1/auth/login")
+                .remoteAddress(new java.net.InetSocketAddress("192.0.2.7", 4321))
+                .header("X-Forwarded-For", "203.0.113.9"));
+        assertThat(config.clientAddressKeyResolver().resolve(exchange).block()).isEqualTo("192.0.2.7");
+    }
+
+    @Test
     void aHeaderAloneDoesNotEstablishAPrincipal() {
         var exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/v1/compile")
                 .header("X-User-Id", "admin"));

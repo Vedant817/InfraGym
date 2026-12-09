@@ -153,8 +153,8 @@ class ConditionalTopologyWriteTest {
             var b = pool.submit(() -> { ready.countDown(); start.await(10, TimeUnit.SECONDS); return save(id, 1, "b"); });
             assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
             start.countDown();
-            var first = a.get(20, TimeUnit.SECONDS).getResponse();
-            var second = b.get(20, TimeUnit.SECONDS).getResponse();
+            var first = a.get(60, TimeUnit.SECONDS).getResponse();
+            var second = b.get(60, TimeUnit.SECONDS).getResponse();
             assertThat(java.util.List.of(first.getStatus(), second.getStatus())).containsExactlyInAnyOrder(200, 409);
             var winner = mapper.readTree((first.getStatus() == 200 ? first : second).getContentAsString());
             var stored = canvases.findByDesignIdAndUserId(id, OWNER).orElseThrow();

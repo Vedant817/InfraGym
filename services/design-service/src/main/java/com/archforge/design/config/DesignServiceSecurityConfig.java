@@ -64,7 +64,8 @@ public class DesignServiceSecurityConfig {
     private String localUser;
 
     @Bean
-    public SecurityFilterChain designServiceSecurityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain designServiceSecurityFilterChain(
+            HttpSecurity http, JwtAuthenticationFilter jwtAuthenticationFilter) throws Exception {
         http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(
@@ -80,12 +81,14 @@ public class DesignServiceSecurityConfig {
                                     "/actuator/health/readiness")
                             .permitAll()
                             .requestMatchers("/actuator/**").hasRole("ADMIN")
-                            // No unauthenticated design read or write. This is the whole point
-                            // of the service: it holds every user's designs and every
-                            // measurement taken of them.
+                            // The only unauthenticated API routes: creating an account and
+                            // exchanging credentials for a token. Everything else, including
+                            // reading the problem catalog, needs a principal.
+                            .requestMatchers("/api/v1/auth/login", "/api/v1/auth/register").permitAll()
                             .requestMatchers("/api/v1/**").authenticated()
                             .anyRequest().authenticated())
-                    .httpBasic(Customizer.withDefaults());
+                    .httpBasic(Customizer.withDefaults())
+                    .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
         } else {
             // Local development only. permitAll, not merely "no basic auth": disabling the
             // filter while leaving `authenticated()` in place produces a 403 for everyone,

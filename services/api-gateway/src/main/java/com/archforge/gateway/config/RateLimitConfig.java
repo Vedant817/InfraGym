@@ -12,11 +12,28 @@ import org.springframework.util.Assert;
 public class RateLimitConfig {
 
     @Bean
+    @org.springframework.context.annotation.Primary
     public KeyResolver userKeyResolver() {
         // Downstream services use Basic auth. Spring Security verifies the same
         // configured credentials here, so the principal (not X-User-Id or a raw
         // Authorization value) is a stable, authenticated rate-limit identity.
         return exchange -> exchange.getPrincipal().map(Principal::getName);
+    }
+
+    /**
+     * The identity of a request that has no principal yet.
+     *
+     * Sign-in and registration are the only public routes, and they are exactly the
+     * ones brute force aims at, so they still need a budget. The socket address is
+     * used rather than X-Forwarded-For: that header is caller-controlled and would
+     * let an attacker pick a fresh bucket per guess. Behind a trusted proxy the
+     * address is the proxy's unless forwarded-header support is configured.
+     */
+    @Bean
+    public KeyResolver clientAddressKeyResolver() {
+        return exchange -> reactor.core.publisher.Mono
+                .justOrEmpty(exchange.getRequest().getRemoteAddress())
+                .map(address -> address.getAddress().getHostAddress());
     }
 
     @Bean

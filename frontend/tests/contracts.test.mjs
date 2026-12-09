@@ -31,13 +31,16 @@ test("proxy accepts only verified endpoint and method combinations", () => {
     ["GET", "problems/stats"], ["PUT", "problems/123"],
     ["POST", "problems/123/submit-review"], ["POST", "problems/123/review"],
     ["POST", "problems/123/archive"], ["GET", "problems/url-shortener/leaderboard"],
-    ["GET", "leaderboard"],
+    ["GET", "leaderboard"], ["POST", "auth/login"], ["POST", "auth/register"],
+    ["GET", "auth/me"],
   ]) assert.equal(allowedRoute(path.split("/"), method), true, path);
   for (const [method, path] of [["POST", "compile"], ["PUT", "designs/123"], ["GET", "designs/123/topology"],
     ["POST", "submissions"], ["GET", "submissions/456/metrics"], ["GET", "submissions/456/metrics/node/series/extra"],
     ["PATCH", "designs/123"], ["GET", "users"],
     ["POST", "leaderboard"], ["DELETE", "problems/123"], ["GET", "problems/123/review"],
-    ["POST", "problems/url-shortener/leaderboard"], ["GET", "problems/123/rubric/extra"]]) assert.equal(allowedRoute(path.split("/"), method), false, path);
+    ["POST", "problems/url-shortener/leaderboard"], ["GET", "problems/123/rubric/extra"],
+    ["GET", "auth/login"], ["POST", "auth/me"], ["GET", "auth/register"],
+    ["POST", "auth/change-password"]]) assert.equal(allowedRoute(path.split("/"), method), false, path);
 });
 test("node creation retains wire types and does not invent parameters", () => {
   // The label is written to data.label, which is where the wire contract stores it.
