@@ -87,12 +87,28 @@ class AuthServiceTest {
                 .hasMessageContaining("taken");
     }
 
+    /**
+     * Property: no spelling of a reserved identity can be registered.
+     *
+     * Reserved means a Basic service account or the bootstrap administrator. If any
+     * casing or surrounding whitespace slipped through, a registrant would share an
+     * ownership identity with a service account. Generated spellings, not one example.
+     */
     @Test
     void reservedIdentitiesCannotBeClaimedByRegistration() {
-        for (String reserved : new String[]{"reviewer", "root", "designer", "operator", "REVIEWER"}) {
+        java.util.Random random = new java.util.Random(3);
+        String[] reserved = {"reviewer", "root", "designer", "operator"};
+        for (int i = 0; i < 40; i++) {
+            String base = reserved[random.nextInt(reserved.length)];
+            StringBuilder spelling = new StringBuilder();
+            for (char c : base.toCharArray()) {
+                spelling.append(random.nextBoolean() ? Character.toUpperCase(c) : c);
+            }
+            if (random.nextBoolean()) spelling.insert(0, " ");
+            String attempt = spelling.toString();
             assertThatThrownBy(() -> auth.register(
-                    new AuthDtos.RegisterRequest(reserved, "a-long-enough-password", null)))
-                    .as(reserved)
+                    new AuthDtos.RegisterRequest(attempt, "a-long-enough-password", null)))
+                    .as(attempt)
                     .isInstanceOf(ResponseStatusException.class)
                     .extracting(error -> ((ResponseStatusException) error).getStatusCode())
                     .isEqualTo(HttpStatus.CONFLICT);
