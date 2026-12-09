@@ -200,25 +200,28 @@ public class DesignController {
             @RequestBody(required = false) Dtos.SubmitRequest request) {
         String userId = authentication.getName();
         Dtos.SubmitRequest body = request == null
-                ? new Dtos.SubmitRequest(null, null, null) : request;
+                ? new Dtos.SubmitRequest(null, null, null, null) : request;
         // Resolved before the try. The catches below are for a missing design and a
         // design with no topology. An unknown workload is a 400, and folding it into
         // either of those would report the wrong failure.
         ScenarioType scenario = ScenarioCatalog.require(body.scenario());
         try {
             var submission = submissions.submit(id, userId, scenario.getValue(),
-                    body.scenarioNotes(), body.sessionId());
+                    body.scenarioNotes(), body.sessionId(), body.problemId());
             return ResponseEntity.accepted()
                     .body(new Dtos.SubmissionSummary(submission.getId(), submission.getDesignId(),
-                            submission.getSimulationId(), submission.getStatus().getValue(),
-                            submission.getScenario(), submission.getScenarioNotes(),
-                            submission.getSubmittedAt(), submission.getCompletedAt(),
-                            "received", "Queued for compilation."));
+                            submission.getSimulationId(), submission.getProblemId(),
+                            submission.getStatus().getValue(), submission.getScenario(),
+                            submission.getScenarioNotes(), submission.getSubmittedAt(),
+                            submission.getCompletedAt(), "received", "Queued for compilation."));
         } catch (SubmissionService.DesignNotFoundException e) {
             return ResponseEntity.notFound().build();
         } catch (IllegalStateException e) {
             log.warn("Submission of design {} refused: {}", id, e.getMessage());
             return ResponseEntity.unprocessableEntity().build();
+        } catch (IllegalArgumentException e) {
+            log.warn("Submission of design {} refused: {}", id, e.getMessage());
+            return ResponseEntity.badRequest().build();
         }
     }
 

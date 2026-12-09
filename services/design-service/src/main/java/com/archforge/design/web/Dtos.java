@@ -59,6 +59,7 @@ public final class Dtos {
             UUID id,
             UUID designId,
             UUID simulationId,
+            UUID problemId,
             String status,
             String scenario,
             String scenarioNotes,
@@ -91,7 +92,8 @@ public final class Dtos {
             SubmissionSummary submission,
             List<StageEvent> stages,
             SimulationSummary simulation,
-            EvaluationView evaluation) {
+            EvaluationView evaluation,
+            ProblemDtos.ProblemResultView problemResult) {
     }
 
     /** The run's headline figures. */
@@ -197,7 +199,8 @@ public final class Dtos {
     public record SubmitRequest(
             String scenario,
             String scenarioNotes,
-            String sessionId) {
+            String sessionId,
+            UUID problemId) {
     }
 
     /** A request to save a topology edit. */

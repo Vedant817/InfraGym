@@ -1,0 +1,482 @@
+package com.archforge.design.service;
+
+import com.archforge.contracts.lifecycle.ScenarioType;
+import com.archforge.design.domain.LeaderboardEntryEntity;
+import com.archforge.design.domain.ProblemDifficulty;
+import com.archforge.design.domain.ProblemEntity;
+import com.archforge.design.domain.ProblemResultEntity;
+import com.archforge.design.domain.ProblemStatus;
+import com.archforge.design.problems.ProblemScorer;
+import com.archforge.design.problems.RubricCriterion;
+import com.archforge.design.problems.RubricOutcome;
+import com.archforge.design.repository.LeaderboardEntryRepository;
+import com.archforge.design.repository.ProblemRepository;
+import com.archforge.design.repository.ProblemResultRepository;
+import com.archforge.design.repository.SubmissionRepository;
+import com.archforge.design.web.ProblemDtos;
+import com.archforge.design.web.ScenarioCatalog;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * The problem library: proposals, review, the catalog and the leaderboards.
+ *
+ * <p>Visibility is the rule this class exists to keep in one place. A published problem is
+ * readable by any authenticated account; an unpublished one is readable only by its author
+ * and by reviewers. Everything that reads a problem goes through {@link #requireVisible},
+ * so a new endpoint cannot forget the check.
+ *
+ * <p>Review is a role check, not an ownership check: an administrator reviews other people's
+ * proposals, and an author can never publish their own.
+ */
+@Slf4j
+@Service
+public class ProblemService {
+
+    /** How many problems a catalog page returns when the caller does not say. */
+    private static final int DEFAULT_LIMIT = 50;
+    private static final int MAX_LIMIT = 200;
+
+    private final ProblemRepository problems;
+    private final ProblemResultRepository results;
+    private final LeaderboardEntryRepository leaderboard;
+    private final SubmissionRepository submissions;
+    private final ObjectMapper objectMapper;
+
+    public ProblemService(ProblemRepository problems, ProblemResultRepository results,
+                          LeaderboardEntryRepository leaderboard, SubmissionRepository submissions,
+                          ObjectMapper objectMapper) {
+        this.problems = problems;
+        this.results = results;
+        this.leaderboard = leaderboard;
+        this.submissions = submissions;
+        this.objectMapper = objectMapper;
+    }
+
+    // ------------------------------------------------------------------ authoring
+
+    @Transactional
+    public ProblemEntity create(ProblemDtos.ProposalRequest request, String authorId) {
+        if (request == null) {
+            throw badRequest("A problem proposal is required");
+        }
+        String slug = uniqueSlug(slugCandidate(request));
+        ProblemEntity problem = ProblemEntity.proposal(slug, request.title(), request.summary(),
+                request.statement(), parseDifficulty(request.difficulty()),
+                writeTags(request.tags()), scenario(request.scenario()),
+                writeNullable(request.starterTopology()), writeRubric(request.rubric()),
+                passingScore(request.passingScore()), timeLimit(request.timeLimitSeconds()),
+                authorId, authorId);
+        return problems.save(problem);
+    }
+
+    @Transactional
+    public ProblemEntity update(UUID id, ProblemDtos.ProposalRequest request,
+                                String userId, boolean admin) {
+        ProblemEntity problem = problems.findById(id).orElseThrow(ProblemService::notFound);
+        requireAuthorOrAdmin(problem, userId, admin);
+        String slug = request.slug() == null || request.slug().isBlank()
+                ? problem.getSlug()
+                : uniqueSlug(slugCandidate(request), problem.getId());
+        problem.rewrite(slug, request.title(), request.summary(), request.statement(),
+                parseDifficulty(request.difficulty()),
+                writeTags(request.tags()), scenario(request.scenario()),
+                writeNullable(request.starterTopology()), writeRubric(request.rubric()),
+                passingScore(request.passingScore()), timeLimit(request.timeLimitSeconds()));
+        return problems.save(problem);
+    }
+
+    @Transactional
+    public ProblemEntity submitForReview(UUID id, String userId, boolean admin) {
+        ProblemEntity problem = problems.findById(id).orElseThrow(ProblemService::notFound);
+        requireAuthorOrAdmin(problem, userId, admin);
+        validateForReview(problem);
+        problem.submitForReview();
+        return problems.save(problem);
+    }
+
+    @Transactional
+    public ProblemEntity review(UUID id, ProblemDtos.ReviewRequest request, boolean admin) {
+        if (!admin) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Only a reviewer can publish or reject a problem");
+        }
+        ProblemEntity problem = problems.findById(id).orElseThrow(ProblemService::notFound);
+        String decision = request == null || request.decision() == null
+                ? "" : request.decision().trim().toUpperCase(Locale.ROOT);
+        String notes = request == null ? null : request.notes();
+        switch (decision) {
+            case "APPROVE", "PUBLISH" -> {
+                validateForReview(problem);
+                problem.publish(notes);
+            }
+            case "REJECT" -> problem.reject(notes == null || notes.isBlank()
+                    ? "Sent back by a reviewer without notes." : notes);
+            default -> throw badRequest("decision must be APPROVE or REJECT");
+        }
+        return problems.save(problem);
+    }
+
+    @Transactional
+    public ProblemEntity archive(UUID id, String userId, boolean admin) {
+        ProblemEntity problem = problems.findById(id).orElseThrow(ProblemService::notFound);
+        requireAuthorOrAdmin(problem, userId, admin);
+        problem.archive();
+        return problems.save(problem);
+    }
+
+    // ------------------------------------------------------------------ reading
+
+    @Transactional(readOnly = true)
+    public ProblemDtos.ProblemDetail get(String slugOrId, String userId, boolean admin) {
+        ProblemEntity problem = findBySlugOrId(slugOrId);
+        requireVisible(problem, userId, admin);
+        long attempts = results.countByProblemId(problem.getId());
+        long solved = results.countByProblemIdAndPassedTrue(problem.getId());
+        Integer myBest = null;
+        boolean mySolved = false;
+        if (userId != null) {
+            var entry = leaderboard.findById(
+                    new LeaderboardEntryEntity.Key(problem.getId(), userId)).orElse(null);
+            if (entry != null) {
+                myBest = entry.getBestScore();
+                mySolved = entry.getFirstSolvedAt() != null;
+            }
+        }
+        return new ProblemDtos.ProblemDetail(problem.getId(), problem.getSlug(), problem.getTitle(),
+                problem.getSummary(), problem.getStatement(), problem.getDifficulty().name(),
+                readTags(problem.getTags()), problem.getScenario(), problem.getStatus().name(),
+                problem.getAuthorId(), problem.getAuthorName(), readJson(problem.getStarterTopology()),
+                readRubric(problem.getRubric()), problem.getPassingScore(),
+                problem.getTimeLimitSeconds(), problem.getReviewNotes(), problem.getPublishedAt(),
+                problem.getCreatedAt(), problem.getUpdatedAt(), attempts, solved, myBest, mySolved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProblemDtos.ProblemSummary> list(String q, String difficulty, String tag,
+                                                 String status, boolean mine, String userId,
+                                                 boolean admin, int limit) {
+        ProblemDifficulty filter = ProblemDifficulty.from(difficulty);
+        int page = clamp(limit);
+        List<ProblemEntity> found;
+        if (mine) {
+            found = problems.findByAuthorIdOrderByUpdatedAtDesc(userId, PageRequest.of(0, page));
+            if (status != null && !status.isBlank()) {
+                ProblemStatus wanted = parseStatus(status);
+                found = found.stream().filter(problem -> problem.getStatus() == wanted).toList();
+            }
+        } else if (status != null && !status.isBlank() && admin) {
+            found = problems.findByStatusOrderByUpdatedAtDesc(parseStatus(status),
+                    PageRequest.of(0, page));
+        } else {
+            String like = q == null || q.isBlank() ? null : "%" + q.trim().toLowerCase(Locale.ROOT) + "%";
+            found = problems.browse(filter, like, PageRequest.of(0, page));
+        }
+        String tagFilter = tag == null || tag.isBlank() ? null : tag.trim().toLowerCase(Locale.ROOT);
+        List<ProblemDtos.ProblemSummary> rows = new ArrayList<>(found.size());
+        for (ProblemEntity problem : found) {
+            if (filter != null && problem.getDifficulty() != filter) {
+                continue;
+            }
+            List<String> tags = readTags(problem.getTags());
+            if (tagFilter != null && tags.stream().noneMatch(t -> t.toLowerCase(Locale.ROOT).equals(tagFilter))) {
+                continue;
+            }
+            if (q != null && !q.isBlank() && !matchesText(problem, q)) {
+                continue;
+            }
+            rows.add(summary(problem));
+        }
+        return List.copyOf(rows);
+    }
+
+    @Transactional(readOnly = true)
+    public ProblemDtos.CatalogStats stats() {
+        return new ProblemDtos.CatalogStats(problems.countByStatus(ProblemStatus.PUBLISHED),
+                problems.countByStatus(ProblemStatus.IN_REVIEW),
+                problems.countByStatus(ProblemStatus.DRAFT));
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProblemDtos.LeaderboardRow> leaderboard(String slugOrId, int limit) {
+        ProblemEntity problem = findBySlugOrId(slugOrId);
+        if (!problem.getStatus().isPublic()) {
+            throw notFound();
+        }
+        List<LeaderboardEntryEntity> entries =
+                leaderboard.findByProblemIdOrderByBestScoreDescUpdatedAtAsc(problem.getId(),
+                        PageRequest.of(0, clamp(limit)));
+        List<ProblemDtos.LeaderboardRow> rows = new ArrayList<>(entries.size());
+        for (int i = 0; i < entries.size(); i++) {
+            LeaderboardEntryEntity entry = entries.get(i);
+            rows.add(new ProblemDtos.LeaderboardRow(i + 1, entry.getUserId(), entry.getBestScore(),
+                    entry.getAttempts(), entry.getFirstSolvedAt(), entry.getUpdatedAt()));
+        }
+        return List.copyOf(rows);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProblemDtos.GlobalRow> globalLeaderboard(int limit) {
+        List<LeaderboardEntryRepository.GlobalRanking> ranking =
+                leaderboard.globalRanking(PageRequest.of(0, clamp(limit)));
+        List<ProblemDtos.GlobalRow> rows = new ArrayList<>(ranking.size());
+        for (int i = 0; i < ranking.size(); i++) {
+            var row = ranking.get(i);
+            rows.add(new ProblemDtos.GlobalRow(i + 1, row.getUserId(), row.getTotalScore(),
+                    row.getSolved(), row.getAttempted(), row.getAttempts()));
+        }
+        return List.copyOf(rows);
+    }
+
+    /** A scored run, owner-only. */
+    @Transactional(readOnly = true)
+    public Optional<ProblemDtos.ProblemResultView> resultForSubmission(UUID submissionId,
+                                                                      String userId) {
+        var submission = submissions.findByIdAndUserId(submissionId, userId).orElse(null);
+        if (submission == null) {
+            return Optional.empty();
+        }
+        return results.findBySubmissionId(submissionId).map(ProblemService::toResultView);
+    }
+
+    /** The scored result of a submission, used when the run page is assembled. */
+    @Transactional(readOnly = true)
+    public Optional<ProblemDtos.ProblemResultView> resultFor(UUID submissionId) {
+        return results.findBySubmissionId(submissionId).map(ProblemService::toResultView);
+    }
+
+    public static ProblemDtos.ProblemResultView toResultView(ProblemResultEntity result) {
+        return new ProblemDtos.ProblemResultView(result.getSubmissionId(), result.getProblemId(),
+                result.getTotalScore(), result.getMaxScore(), result.isPassed(),
+                parseOutcomes(result.getRubricResults()), result.getCreatedAt());
+    }
+
+    private static List<RubricOutcome> parseOutcomes(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return OUTCOME_MAPPER.readValue(json, new TypeReference<List<RubricOutcome>>() { });
+        } catch (Exception e) {
+            return List.of(new RubricOutcome("unreadable", "Stored rubric results could not be read",
+                    0, false, null, null, "Stored rubric results are not valid JSON: " + e.getMessage()));
+        }
+    }
+
+    /** One reader for stored rubric JSON; the outcomes are plain records. */
+    private static final ObjectMapper OUTCOME_MAPPER = new ObjectMapper();
+
+    // ------------------------------------------------------------------ helpers
+
+    private ProblemDtos.ProblemSummary summary(ProblemEntity problem) {
+        return new ProblemDtos.ProblemSummary(problem.getId(), problem.getSlug(), problem.getTitle(),
+                problem.getSummary(), problem.getDifficulty().name(), readTags(problem.getTags()),
+                problem.getScenario(), problem.getStatus().name(), problem.getAuthorId(),
+                problem.getAuthorName(), problem.getPublishedAt(), problem.getUpdatedAt(),
+                results.countByProblemId(problem.getId()),
+                results.countByProblemIdAndPassedTrue(problem.getId()));
+    }
+
+    private ProblemEntity findBySlugOrId(String slugOrId) {
+        if (slugOrId == null || slugOrId.isBlank()) {
+            throw notFound();
+        }
+        try {
+            return problems.findById(UUID.fromString(slugOrId.trim())).orElseThrow(ProblemService::notFound);
+        } catch (IllegalArgumentException notAUuid) {
+            return problems.findBySlug(slugOrId.trim().toLowerCase(Locale.ROOT))
+                    .orElseThrow(ProblemService::notFound);
+        }
+    }
+
+    private static void requireVisible(ProblemEntity problem, String userId, boolean admin) {
+        if (problem.getStatus().isPublic()) {
+            return;
+        }
+        if (admin || problem.authoredBy(userId)) {
+            return;
+        }
+        // Same answer as a missing id: a 403 would confirm the problem exists.
+        throw notFound();
+    }
+
+    private static void requireAuthorOrAdmin(ProblemEntity problem, String userId, boolean admin) {
+        if (admin || problem.authoredBy(userId)) {
+            return;
+        }
+        throw notFound();
+    }
+
+    private void validateForReview(ProblemEntity problem) {
+        if (problem.getRubric() == null) {
+            throw badRequest("A problem needs a rubric before it can be reviewed");
+        }
+        List<RubricCriterion> criteria = RubricCriterion.parseList(problem.getRubric(), objectMapper);
+        if (criteria.isEmpty()) {
+            throw badRequest("A problem needs at least one rubric criterion before it can be reviewed");
+        }
+        for (RubricCriterion criterion : criteria) {
+            if (criterion.kind() == RubricCriterion.Kind.METRIC
+                    && !ProblemScorer.SUPPORTED_METRICS.contains(criterion.metric())) {
+                throw badRequest("Criterion '" + criterion.key() + "' names unsupported metric '"
+                        + criterion.metric() + "'. Supported: "
+                        + String.join(", ", ProblemScorer.SUPPORTED_METRICS.stream().sorted().toList()));
+            }
+        }
+        ScenarioCatalog.require(problem.getScenario());
+    }
+
+    private String slugCandidate(ProblemDtos.ProposalRequest request) {
+        String fromRequest = ProblemEntity.slugify(request.slug());
+        if (fromRequest.isBlank()) {
+            fromRequest = ProblemEntity.slugify(request.title());
+        }
+        if (fromRequest.isBlank()) {
+            throw badRequest("A problem needs a title or a slug");
+        }
+        return fromRequest;
+    }
+
+    /** Appends -2, -3, ... so a repeated title never collides with an existing problem. */
+    private String uniqueSlug(String candidate) {
+        return uniqueSlug(candidate, null);
+    }
+
+    private String uniqueSlug(String candidate, UUID self) {
+        String slug = candidate;
+        for (int suffix = 2; suffix < 1000; suffix++) {
+            Optional<ProblemEntity> existing = problems.findBySlug(slug);
+            if (existing.isEmpty() || existing.get().getId().equals(self)) {
+                return slug;
+            }
+            slug = candidate + "-" + suffix;
+        }
+        throw badRequest("Could not find a free slug for '" + candidate + "'");
+    }
+
+    private static ProblemDifficulty parseDifficulty(String raw) {
+        ProblemDifficulty difficulty = ProblemDifficulty.from(raw);
+        return difficulty == null ? ProblemDifficulty.MEDIUM : difficulty;
+    }
+
+    private static ProblemStatus parseStatus(String raw) {
+        try {
+            return ProblemStatus.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw badRequest("Unknown status '" + raw + "'. Accepted: DRAFT, IN_REVIEW, "
+                    + "PUBLISHED, REJECTED, ARCHIVED");
+        }
+    }
+
+    private static String scenario(String raw) {
+        ScenarioType scenario = ScenarioCatalog.require(raw);
+        return scenario.getValue();
+    }
+
+    private static int passingScore(Integer raw) {
+        if (raw == null) {
+            return 70;
+        }
+        if (raw < 0 || raw > 100) {
+            throw badRequest("passingScore must be between 0 and 100");
+        }
+        return raw;
+    }
+
+    private static int timeLimit(Integer raw) {
+        return raw == null ? 0 : Math.max(0, raw);
+    }
+
+    private static int clamp(int limit) {
+        return Math.max(1, Math.min(limit <= 0 ? DEFAULT_LIMIT : limit, MAX_LIMIT));
+    }
+
+    private static boolean matchesText(ProblemEntity problem, String q) {
+        String needle = q.trim().toLowerCase(Locale.ROOT);
+        return problem.getTitle().toLowerCase(Locale.ROOT).contains(needle)
+                || (problem.getSummary() != null
+                && problem.getSummary().toLowerCase(Locale.ROOT).contains(needle));
+    }
+
+    private String writeTags(List<String> tags) {
+        Set<String> unique = new LinkedHashSet<>();
+        if (tags != null) {
+            for (String tag : tags) {
+                if (tag != null && !tag.isBlank()) {
+                    unique.add(tag.trim());
+                }
+            }
+        }
+        return write(List.copyOf(unique));
+    }
+
+    private List<String> readTags(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<List<String>>() { });
+        } catch (Exception e) {
+            log.warn("Stored tags are not a JSON array of strings: {}", json);
+            return List.of();
+        }
+    }
+
+    private String writeRubric(List<RubricCriterion> rubric) {
+        return write(RubricCriterion.validate(rubric));
+    }
+
+    private List<RubricCriterion> readRubric(String json) {
+        try {
+            return RubricCriterion.parseList(json, objectMapper);
+        } catch (IllegalArgumentException e) {
+            log.warn("Stored rubric is invalid: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    private Object readJson(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(json, Object.class);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String writeNullable(Object value) {
+        return value == null ? null : write(value);
+    }
+
+    private String write(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception e) {
+            throw badRequest("Value could not be serialized as JSON: " + e.getMessage());
+        }
+    }
+
+    private static ResponseStatusException badRequest(String reason) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, reason);
+    }
+
+    private static ResponseStatusException notFound() {
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, "No such problem");
+    }
+}

@@ -1,0 +1,123 @@
+package com.archforge.design.web;
+
+import com.archforge.design.service.ProblemService;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * The problem library's HTTP surface.
+ *
+ * <p>The caller is always taken from {@link Authentication}, never from a body, and the
+ * administrator flag is read from the granted authorities rather than from a header the
+ * client could set. All visibility rules live in {@link ProblemService}.
+ */
+@RestController
+@RequestMapping("/api/v1")
+public class ProblemController {
+
+    private final ProblemService problems;
+
+    public ProblemController(ProblemService problems) {
+        this.problems = problems;
+    }
+
+    @GetMapping("/problems")
+    public List<ProblemDtos.ProblemSummary> list(
+            Authentication authentication,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String difficulty,
+            @RequestParam(required = false) String tag,
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "false") boolean mine,
+            @RequestParam(defaultValue = "50") int limit) {
+        return problems.list(q, difficulty, tag, status, mine, authentication.getName(),
+                isAdmin(authentication), limit);
+    }
+
+    @GetMapping("/problems/stats")
+    public ProblemDtos.CatalogStats stats() {
+        return problems.stats();
+    }
+
+    @GetMapping("/problems/{slugOrId}")
+    public ProblemDtos.ProblemDetail get(Authentication authentication,
+                                         @PathVariable String slugOrId) {
+        return problems.get(slugOrId, authentication.getName(), isAdmin(authentication));
+    }
+
+    @PostMapping("/problems")
+    public ResponseEntity<ProblemDtos.ProblemDetail> create(
+            Authentication authentication,
+            @RequestBody ProblemDtos.ProposalRequest request) {
+        var problem = problems.create(request, authentication.getName());
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(problems.get(problem.getId().toString(), authentication.getName(),
+                        isAdmin(authentication)));
+    }
+
+    @PutMapping("/problems/{id}")
+    public ProblemDtos.ProblemDetail update(Authentication authentication,
+                                           @PathVariable UUID id,
+                                           @RequestBody ProblemDtos.ProposalRequest request) {
+        problems.update(id, request, authentication.getName(), isAdmin(authentication));
+        return problems.get(id.toString(), authentication.getName(), isAdmin(authentication));
+    }
+
+    @PostMapping("/problems/{id}/submit-review")
+    public ProblemDtos.ProblemDetail submitForReview(Authentication authentication,
+                                                     @PathVariable UUID id) {
+        problems.submitForReview(id, authentication.getName(), isAdmin(authentication));
+        return problems.get(id.toString(), authentication.getName(), isAdmin(authentication));
+    }
+
+    @PostMapping("/problems/{id}/review")
+    public ProblemDtos.ProblemDetail review(Authentication authentication,
+                                           @PathVariable UUID id,
+                                           @RequestBody ProblemDtos.ReviewRequest request) {
+        problems.review(id, request, isAdmin(authentication));
+        return problems.get(id.toString(), authentication.getName(), isAdmin(authentication));
+    }
+
+    @PostMapping("/problems/{id}/archive")
+    public ProblemDtos.ProblemDetail archive(Authentication authentication,
+                                            @PathVariable UUID id) {
+        problems.archive(id, authentication.getName(), isAdmin(authentication));
+        return problems.get(id.toString(), authentication.getName(), isAdmin(authentication));
+    }
+
+    @GetMapping("/problems/{slugOrId}/leaderboard")
+    public List<ProblemDtos.LeaderboardRow> leaderboard(@PathVariable String slugOrId,
+                                                        @RequestParam(defaultValue = "50") int limit) {
+        return problems.leaderboard(slugOrId, limit);
+    }
+
+    @GetMapping("/leaderboard")
+    public List<ProblemDtos.GlobalRow> globalLeaderboard(@RequestParam(defaultValue = "50") int limit) {
+        return problems.globalLeaderboard(limit);
+    }
+
+    private static boolean isAdmin(Authentication authentication) {
+        if (authentication == null || authentication.getAuthorities() == null) {
+            return false;
+        }
+        for (GrantedAuthority authority : authentication.getAuthorities()) {
+            if ("ROLE_ADMIN".equals(authority.getAuthority())) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

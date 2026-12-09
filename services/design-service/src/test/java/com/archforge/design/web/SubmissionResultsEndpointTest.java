@@ -70,7 +70,8 @@ class SubmissionResultsEndpointTest {
         evaluations = mock(EvaluationRepository.class);
         metrics = mock(NodeMetricRepository.class);
         mvc = MockMvcBuilders.standaloneSetup(new SubmissionController(submissions,
-                mock(SubmissionEventRepository.class), simulations, metrics, evaluations, objectMapper))
+                mock(SubmissionEventRepository.class), simulations, metrics, evaluations,
+                mock(com.archforge.design.service.ProblemService.class), objectMapper))
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper))
                 .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                         .get("/").principal(new UsernamePasswordAuthenticationToken(userId, "n/a", List.of())))
@@ -279,7 +280,8 @@ class SubmissionResultsEndpointTest {
         when(eventRepository.findFirstBySubmissionIdOrderByOccurredAtDesc(submissionId)).thenReturn(Optional.of(event));
 
         MockMvc withEvents = MockMvcBuilders.standaloneSetup(new SubmissionController(submissions,
-                eventRepository, simulations, metrics, evaluations, objectMapper))
+                eventRepository, simulations, metrics, evaluations,
+                mock(com.archforge.design.service.ProblemService.class), objectMapper))
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(objectMapper))
                 .defaultRequest(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
                         .get("/").principal(new UsernamePasswordAuthenticationToken(userId, "n/a", List.of())))

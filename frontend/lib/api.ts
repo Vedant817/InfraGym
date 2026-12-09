@@ -1,4 +1,4 @@
-import type { CreateDesignRequest, DesignDetail, DesignSummary, Evaluation, LatencyWindow, Measurements, SaveTopologyRequest, ScenarioOption, Submission, SubmissionDetail, SubmitRequest } from "./contracts";
+import type { CatalogStats, CreateDesignRequest, DesignDetail, DesignSummary, Evaluation, GlobalLeaderboardRow, LatencyWindow, LeaderboardRow, Measurements, ProblemDetail, ProblemProposalRequest, ProblemSummary, SaveTopologyRequest, ScenarioOption, Submission, SubmissionDetail, SubmitRequest } from "./contracts";
 
 export class ApiError extends Error {
   public status: number;
@@ -63,4 +63,23 @@ export const api = {
   measurements: (auth: string, submissionId: string, signal?: AbortSignal) => request<Measurements>(auth, `/submissions/${id(submissionId)}/measurements`, { signal }),
   evaluation: (auth: string, submissionId: string, signal?: AbortSignal) => request<Evaluation>(auth, `/submissions/${id(submissionId)}/evaluation`, { signal }),
   series: (auth: string, submissionId: string, nodeId: string, signal?: AbortSignal) => request<LatencyWindow[]>(auth, `/submissions/${id(submissionId)}/metrics/${id(nodeId)}/series?metric=latency_ms`, { signal }),
+  problems: (auth: string, query: { mine?: boolean; difficulty?: string; tag?: string; q?: string; status?: string } = {}, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (query.mine) params.set("mine", "true");
+    if (query.difficulty) params.set("difficulty", query.difficulty);
+    if (query.tag) params.set("tag", query.tag);
+    if (query.q) params.set("q", query.q);
+    if (query.status) params.set("status", query.status);
+    const suffix = params.toString() ? `?${params.toString()}` : "";
+    return request<ProblemSummary[]>(auth, `/problems${suffix}`, { signal });
+  },
+  problemStats: (auth: string, signal?: AbortSignal) => request<CatalogStats>(auth, "/problems/stats", { signal }),
+  problem: (auth: string, slugOrId: string, signal?: AbortSignal) => request<ProblemDetail>(auth, `/problems/${id(slugOrId)}`, { signal }),
+  createProblem: (auth: string, body: ProblemProposalRequest) => request<ProblemDetail>(auth, "/problems", { method: "POST", body: JSON.stringify(body) }),
+  updateProblem: (auth: string, problemId: string, body: ProblemProposalRequest) => request<ProblemDetail>(auth, `/problems/${id(problemId)}`, { method: "PUT", body: JSON.stringify(body) }),
+  submitProblemForReview: (auth: string, problemId: string) => request<ProblemDetail>(auth, `/problems/${id(problemId)}/submit-review`, { method: "POST" }),
+  reviewProblem: (auth: string, problemId: string, decision: "APPROVE" | "REJECT", notes: string) => request<ProblemDetail>(auth, `/problems/${id(problemId)}/review`, { method: "POST", body: JSON.stringify({ decision, notes }) }),
+  archiveProblem: (auth: string, problemId: string) => request<ProblemDetail>(auth, `/problems/${id(problemId)}/archive`, { method: "POST" }),
+  problemLeaderboard: (auth: string, slugOrId: string, signal?: AbortSignal) => request<LeaderboardRow[]>(auth, `/problems/${id(slugOrId)}/leaderboard`, { signal }),
+  globalLeaderboard: (auth: string, signal?: AbortSignal) => request<GlobalLeaderboardRow[]>(auth, "/leaderboard", { signal }),
 };

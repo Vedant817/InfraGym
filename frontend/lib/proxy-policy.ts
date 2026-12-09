@@ -6,6 +6,20 @@ export function allowedRoute(parts: string[], method: string): boolean {
     if (parts.length === 2) return method === "GET" || method === "DELETE";
     return parts.length === 3 && ((child === "topology" && method === "PUT") || (child === "submissions" && method === "POST"));
   }
+  if (resource === "problems") {
+    if (parts.length === 1) return method === "GET" || method === "POST";
+    if (!resourceId) return false;
+    // Detail, edition of one's own draft, and the review workflow.
+    if (parts.length === 2) return method === "GET" || method === "PUT";
+    if (parts.length === 3) {
+      if (child === "leaderboard") return method === "GET";
+      return method === "POST" && (child === "submit-review" || child === "review" || child === "archive");
+    }
+    return false;
+  }
+  if (resource === "leaderboard") {
+    return parts.length === 1 && method === "GET";
+  }
   if (resource !== "submissions" || method !== "GET") return false;
   if (parts.length === 1) return true;
   if (!resourceId) return false;

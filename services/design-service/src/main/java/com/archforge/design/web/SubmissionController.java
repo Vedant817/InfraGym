@@ -10,6 +10,7 @@ import com.archforge.design.repository.NodeMetricRepository;
 import com.archforge.design.repository.SimulationRepository;
 import com.archforge.design.repository.SubmissionEventRepository;
 import com.archforge.design.repository.SubmissionRepository;
+import com.archforge.design.service.ProblemService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -69,6 +70,7 @@ public class SubmissionController {
     private final SimulationRepository simulations;
     private final NodeMetricRepository metrics;
     private final EvaluationRepository evaluations;
+    private final ProblemService problems;
     private final ObjectMapper objectMapper;
 
     public SubmissionController(SubmissionRepository submissions,
@@ -76,12 +78,14 @@ public class SubmissionController {
                                 SimulationRepository simulations,
                                 NodeMetricRepository metrics,
                                 EvaluationRepository evaluations,
+                                ProblemService problems,
                                 ObjectMapper objectMapper) {
         this.submissions = submissions;
         this.events = events;
         this.simulations = simulations;
         this.metrics = metrics;
         this.evaluations = evaluations;
+        this.problems = problems;
         this.objectMapper = objectMapper;
     }
 
@@ -124,7 +128,8 @@ public class SubmissionController {
                 toSummary(submission, lastEvent(id)),
                 stages,
                 simulationOf(submission).map(this::toSimulationSummary).orElse(null),
-                latestEvaluation(submission).map(SubmissionController::toEvaluationView).orElse(null)));
+                latestEvaluation(submission).map(SubmissionController::toEvaluationView).orElse(null),
+                problems.resultFor(id).orElse(null)));
     }
 
     /** One component's per-window series, for a chart. */
@@ -240,9 +245,9 @@ public class SubmissionController {
                                              SubmissionEventEntity lastEvent) {
         return new Dtos.SubmissionSummary(
                 submission.getId(), submission.getDesignId(), submission.getSimulationId(),
-                submission.getStatus().getValue(), submission.getScenario(),
-                submission.getScenarioNotes(), submission.getSubmittedAt(),
-                submission.getCompletedAt(),
+                submission.getProblemId(), submission.getStatus().getValue(),
+                submission.getScenario(), submission.getScenarioNotes(),
+                submission.getSubmittedAt(), submission.getCompletedAt(),
                 lastEvent == null ? submission.getStatus().getValue() : lastEvent.getStage(),
                 lastEvent == null ? null : lastEvent.getMessage());
     }

@@ -28,7 +28,9 @@ public class GatewayConfig {
         addRoute(routes, "ai-evaluator", evaluator, "ai-evaluator", rateLimiter,
                 userKeyResolver, "/api/v1/evaluate/**");
         addRoute(routes, "design-service", design, "design-service", rateLimiter,
-                userKeyResolver, "/api/v1/designs/**", "/api/v1/submissions/**");
+                userKeyResolver, "/api/v1/designs/**", "/api/v1/submissions/**",
+                "/api/v1/problems/**", "/api/v1/problems", "/api/v1/leaderboard",
+                "/api/v1/leaderboard/**");
         addRoute(routes, "graph-compiler-admin", compiler, "graph-compiler", rateLimiter,
                 userKeyResolver, "/api/v1/admin/**");
         addRoute(routes, "websocket", websocket, "canvas-session", rateLimiter,

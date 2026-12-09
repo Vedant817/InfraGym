@@ -31,7 +31,7 @@ function Preflight({ topology }: { topology: Topology }) {
   </div>;
 }
 
-function Editor({ initial, reload }: { initial: DesignDetail; reload: () => void }) {
+function Editor({ initial, reload, problemId }: { initial: DesignDetail; reload: () => void; problemId?: string }) {
   const { authorization } = useSession();
   const router = useRouter();
   const [design, setDesign] = useState(initial);
@@ -96,7 +96,7 @@ function Editor({ initial, reload }: { initial: DesignDetail; reload: () => void
       if (dirty) await persist();
       const submission = await api.submit(authorization, design.id, {
         scenario: String(data.get("scenario")).trim(), scenarioNotes: String(data.get("notes") ?? ""),
-        sessionId: crypto.randomUUID(),
+        sessionId: crypto.randomUUID(), problemId: problemId ?? null,
       });
       router.push(`/submissions/${encodeURIComponent(submission.id)}`);
     } catch (reason) { setError(message(reason)); setBusy(null); }
@@ -121,6 +121,7 @@ function Editor({ initial, reload }: { initial: DesignDetail; reload: () => void
       <div className="actions"><span className="badge">Revision {design.revision}</span><span className={dirty || draft ? "badge warning" : "badge"}>{dirty || draft ? "Unsaved edits" : "Saved"}</span><button onClick={reloadServer} disabled={!!busy}>Reload server version</button><button className="primary" onClick={save} disabled={!!busy || !dirty || draft || conflict}>{busy === "save" ? "Saving…" : "Save topology"}</button></div>
     </div>
     <p className="muted">Scenario: {design.scenario} · Created {date(design.createdAt)} · Saved {date(design.updatedAt)}</p>
+    {problemId && <p className="notice">This run answers a problem and will be scored against its rubric. <Link href={`/problems/${encodeURIComponent(problemId)}`}>Open the problem</Link></p>}
     {error && <div className="notice error" role="alert"><p>{error}</p>{conflict && <button onClick={exportTopology}>Export local topology</button>}</div>}
     {notice && <p className="notice success" role="status">{notice}</p>}
     <SystemDesignCanvas key={canvasVersion} initialTopology={topology} disabled={!!busy} onChange={changed} onDraft={setDraft} />
@@ -140,11 +141,11 @@ function Editor({ initial, reload }: { initial: DesignDetail; reload: () => void
     </section>
   </div>;
 }
-export function DesignWorkspace({ id }: { id: string }) {
+export function DesignWorkspace({ id, problemId }: { id: string; problemId?: string }) {
   const { authorization } = useSession();
   const load = useCallback((signal: AbortSignal) => api.design(authorization, id, signal), [authorization, id]);
   const resource = useResource(load);
   if (resource.loading) return <div className="page"><Loading>Loading design topology…</Loading></div>;
   if (resource.error) return <div className="page"><Failure error={resource.error} retry={resource.reload} /><Link href="/">Return to designs</Link></div>;
-  return resource.data && <Editor key={resource.data.id + resource.data.revision} initial={resource.data} reload={resource.reload} />;
+  return resource.data && <Editor key={resource.data.id + resource.data.revision} initial={resource.data} reload={resource.reload} problemId={problemId} />;
 }

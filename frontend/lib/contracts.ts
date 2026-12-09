@@ -39,7 +39,7 @@ export interface DesignDetail extends Omit<DesignSummary, "nodeCount" | "edgeCou
 export interface ScenarioOption { value: string; displayName: string; description: string }
 export interface CreateDesignRequest { name: string; description: string; scenario: string; topology: Topology }
 export interface SaveTopologyRequest { topology: Topology; expectedRevision: number }
-export interface SubmitRequest { scenario: string; scenarioNotes: string; sessionId: string }
+export interface SubmitRequest { scenario: string; scenarioNotes: string; sessionId: string; problemId?: string | null }
 /**
  * A submission status as the design service reports it.
  *
@@ -54,6 +54,7 @@ export interface Submission {
   id: string;
   designId: string;
   simulationId: string | null;
+  problemId: string | null;
   status: SubmissionStatus;
   scenario: string;
   submittedAt: string;
@@ -89,6 +90,7 @@ export interface SubmissionDetail {
   stages: StageEvent[];
   simulation: JsonObject | null;
   evaluation: Evaluation | null;
+  problemResult: ProblemResult | null;
 }
 export interface SimulationMeasurement {
   id: string;
@@ -176,4 +178,113 @@ export interface Evaluation {
   references: JsonValue[];
   warnings: string[];
   evaluatedAt: string;
+}
+
+/** Where a problem is in its life. Mirrors ProblemStatus on the design service. */
+export type ProblemStatus = "DRAFT" | "IN_REVIEW" | "PUBLISHED" | "REJECTED" | "ARCHIVED";
+export type ProblemDifficulty = "EASY" | "MEDIUM" | "HARD" | "EXPERT";
+
+/**
+ * One line of a problem's rubric.
+ *
+ * `kind` decides what the scorer reads: a METRIC compares an aggregate of the run
+ * with `threshold`, a COMPONENT requires a node of `nodeType`, a REDUNDANCY requires
+ * at least `threshold` of them, and an EVALUATION compares the evaluator's score.
+ */
+export interface RubricCriterion {
+  key: string;
+  title: string;
+  description: string | null;
+  weight: number;
+  kind: "METRIC" | "COMPONENT" | "REDUNDANCY" | "EVALUATION";
+  metric: string | null;
+  operator: "LTE" | "GTE" | "EQ" | null;
+  threshold: number;
+  nodeType: string | null;
+  required: boolean;
+}
+
+/** What one criterion observed on a run. `observed` is null when it could not be measured. */
+export interface RubricOutcome {
+  key: string;
+  title: string;
+  weight: number;
+  passed: boolean;
+  observed: number | null;
+  expected: number | null;
+  detail: string;
+}
+
+export interface ProblemSummary {
+  id: string;
+  slug: string;
+  title: string;
+  summary: string | null;
+  difficulty: ProblemDifficulty;
+  tags: string[];
+  scenario: string;
+  status: ProblemStatus;
+  authorId: string;
+  authorName: string | null;
+  publishedAt: string | null;
+  updatedAt: string;
+  attempts: number;
+  solved: number;
+}
+
+export interface ProblemDetail extends ProblemSummary {
+  statement: string;
+  starterTopology: Topology | null;
+  rubric: RubricCriterion[];
+  passingScore: number;
+  timeLimitSeconds: number;
+  reviewNotes: string | null;
+  createdAt: string;
+  myBestScore: number | null;
+  mySolved: boolean;
+}
+
+export interface ProblemResult {
+  submissionId: string;
+  problemId: string;
+  totalScore: number;
+  maxScore: number;
+  passed: boolean;
+  criteria: RubricOutcome[];
+  createdAt: string;
+}
+
+export interface LeaderboardRow {
+  rank: number;
+  userId: string;
+  bestScore: number;
+  attempts: number;
+  firstSolvedAt: string | null;
+  updatedAt: string;
+}
+
+export interface GlobalLeaderboardRow {
+  rank: number;
+  userId: string;
+  totalScore: number;
+  solved: number;
+  attempted: number;
+  attempts: number;
+}
+
+export interface CatalogStats { published: number; inReview: number; draft: number }
+
+/** What a contributor sends to create or rewrite a problem. */
+export interface ProblemProposalRequest {
+  title: string;
+  slug?: string | null;
+  summary?: string | null;
+  statement: string;
+  difficulty: ProblemDifficulty;
+  tags: string[];
+  scenario: string;
+  starterTopology?: Topology | null;
+  rubric: RubricCriterion[];
+  passingScore: number;
+  timeLimitSeconds: number;
 }

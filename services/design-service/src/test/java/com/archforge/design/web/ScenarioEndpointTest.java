@@ -91,6 +91,6 @@ class ScenarioEndpointTest {
                 .isInstanceOf(ResponseStatusException.class);
         assertThat(((ResponseStatusException) result.getResolvedException()).getReason())
                 .contains("burst");
-        verify(submissions, never()).submit(any(), any(), any(), any(), any());
+        verify(submissions, never()).submit(any(), any(), any(), any(), any(), any());
     }
 }

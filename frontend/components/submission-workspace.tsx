@@ -9,6 +9,7 @@ import { useSubmission } from "@/lib/use-submission";
 import { useSession } from "./session-provider";
 import { Failure, Loading } from "./resource-state";
 import { StageTimeline } from "./results/stage-timeline";
+import { ProblemResultPanel } from "./results/problem-result-panel";
 import { RunResults } from "./results/run-results";
 
 /**
@@ -48,7 +49,7 @@ export function SubmissionWorkspace({ id }: { id: string }) {
     {submission && <>
       <section className="panel stack" aria-labelledby="progress-title">
         <div className="section-heading"><h2 id="progress-title">Run progress</h2><span className={`badge ${submission.status === "failed" || rejected ? "error" : terminal(submission.status) ? "success" : ""}`} role="status">{submission.status}</span></div>
-        <dl className="run-stats"><div><dt>Design</dt><dd><Link href={`/designs/${encodeURIComponent(submission.designId)}`}>{submission.designId}</Link></dd></div><div><dt>Scenario</dt><dd>{submission.scenario}</dd></div><div><dt>Submitted</dt><dd>{date(submission.submittedAt)}</dd></div><div><dt>Completed</dt><dd>{date(submission.completedAt)}</dd></div></dl>
+        <dl className="run-stats"><div><dt>Design</dt><dd><Link href={`/designs/${encodeURIComponent(submission.designId)}`}>{submission.designId}</Link></dd></div><div><dt>Scenario</dt><dd>{submission.scenario}</dd></div><div><dt>Submitted</dt><dd>{date(submission.submittedAt)}</dd></div><div><dt>Completed</dt><dd>{date(submission.completedAt)}</dd></div>{submission.problemId && <div><dt>Problem</dt><dd><Link href={`/problems/${encodeURIComponent(submission.problemId)}`}>Open problem</Link></dd></div>}</dl>
         <div aria-live="polite"><strong>{submission.currentStage || "Waiting for the first stage"}</strong><p>{submission.currentMessage || "No current-stage message reported."}</p></div>
         {submission.status === "failed" && <p className="notice error" role="alert">This run failed. Inspect the current message and stage audit log. Any available partial results appear below.</p>}
         {rejected && <div className="notice error" role="alert">
@@ -61,6 +62,7 @@ export function SubmissionWorkspace({ id }: { id: string }) {
         <p className="muted">{terminal(submission.status) ? "Run reached a terminal state; automatic polling stopped." : "Progress is polled every 2 seconds; retries back off after errors."} Last update: {date(lastUpdated)}.</p>
       </section>
       <StageTimeline stages={detail.stages} />
+      {detail.problemResult && <ProblemResultPanel result={detail.problemResult} />}
       {resultsAvailable ? <RunResults key={submission.status} id={id} status={submission.status} topology={topology} />
         : rejected ? <p className="notice">No measurements or evaluation exist for this run. It was rejected before the simulation started.</p>
         : <p className="notice">Measurements and evaluation will appear after simulation reaches aggregation. No score is available yet.</p>}

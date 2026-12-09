@@ -1,0 +1,337 @@
+[
+  {
+    "slug": "url-shortener",
+    "title": "Design a URL Shortener",
+    "summary": "Turn long links into short ones and redirect millions of clicks with low latency.",
+    "difficulty": "EASY",
+    "tags": ["hashing", "caching", "read-heavy"],
+    "scenario": "normal",
+    "description": "Design a service like bit.ly or TinyURL that accepts a long URL and returns a short alias, then redirects visitors from that alias to the original URL. The read path (redirects) is orders of magnitude hotter than the write path (new links), so the design is judged mostly on how it serves reads under load.",
+    "functional_requirements": [
+      "Create a short link for a given long URL.",
+      "Redirect a short link to its original URL.",
+      "Optionally allow custom aliases and expiration."
+    ],
+    "non_functional_requirements": [
+      "Redirects should be fast (p99 under 200 ms at the simulated load).",
+      "The system should tolerate cache or database pressure without losing redirects.",
+      "Link creation and redirects should remain available during a traffic spike."
+    ],
+    "starter_topology": {
+      "nodes": [
+        {"id": "client", "type": "client", "position": {"x": 0, "y": 120}, "data": {"label": "Browser"}},
+        {"id": "lb", "type": "load_balancer", "position": {"x": 220, "y": 120}, "data": {"label": "Load balancer"}},
+        {"id": "api", "type": "service", "position": {"x": 440, "y": 120}, "data": {"label": "Shortener API"}},
+        {"id": "db", "type": "database", "position": {"x": 660, "y": 200}, "data": {"label": "Link store"}}
+      ],
+      "edges": [
+        {"id": "e1", "source": "client", "target": "lb"},
+        {"id": "e2", "source": "lb", "target": "api"},
+        {"id": "e3", "source": "api", "target": "db"}
+      ]
+    },
+    "rubric": [
+      {"key": "cache", "title": "Cache the hot redirect path", "description": "Most redirects hit the same few links; a cache in front of the database is what keeps the read path fast.", "weight": 20, "kind": "COMPONENT", "nodeType": "CACHE", "required": false},
+      {"key": "lb", "title": "Spread traffic across API instances", "description": "A load balancer keeps one API instance from becoming the ceiling.", "weight": 10, "kind": "COMPONENT", "nodeType": "LOAD_BALANCER", "required": false},
+      {"key": "p99", "title": "Redirect latency stays low", "description": "p99 latency across every component must stay at or below 200 ms.", "weight": 25, "kind": "METRIC", "metric": "p99_latency_ms", "operator": "LTE", "threshold": 200, "required": true},
+      {"key": "errors", "title": "Redirects almost never fail", "description": "The observed error rate must stay at or below 2%.", "weight": 20, "kind": "METRIC", "metric": "error_rate", "operator": "LTE", "threshold": 0.02, "required": true},
+      {"key": "completion", "title": "Requests are served, not dropped", "description": "At least 95% of offered requests must complete.", "weight": 15, "kind": "METRIC", "metric": "completion_rate", "operator": "GTE", "threshold": 0.95, "required": false},
+      {"key": "quality", "title": "The evaluator finds no critical flaw", "description": "The architecture evaluator's overall score must be at least 70.", "weight": 10, "kind": "EVALUATION", "threshold": 70, "required": false}
+    ],
+    "passing_score": 65,
+    "time_limit_seconds": 1800
+  },
+  {
+    "slug": "rate-limiter",
+    "title": "Design a Distributed Rate Limiter",
+    "summary": "Protect a fleet of APIs with per-tenant limits that stay correct across instances.",
+    "difficulty": "EASY",
+    "tags": ["caching", "distributed-systems", "counter"],
+    "scenario": "flash_sale",
+    "description": "Design a rate limiter that every service instance can consult before serving a request. Limits are per API key and per window, and the decision must be consistent across instances: two replicas that each allow their own local quota are not a limiter. Under a flash sale the limiter is the hottest path in the system, so the design must stay cheap when it is working hardest.",
+    "functional_requirements": [
+      "Allow or reject a request for an API key against a configured limit.",
+      "Share counters across every service instance.",
+      "Return a clear rejection with retry information."
+    ],
+    "non_functional_requirements": [
+      "The check must be sub-100 ms at p99.",
+      "A limiter outage should fail open or degrade explicitly, never silently double the limit.",
+      "Counter state may be approximate within a documented bound, but must not be wrong per instance."
+    ],
+    "starter_topology": {
+      "nodes": [
+        {"id": "client", "type": "client", "position": {"x": 0, "y": 120}, "data": {"label": "API client"}},
+        {"id": "gw", "type": "gateway", "position": {"x": 220, "y": 120}, "data": {"label": "API gateway"}},
+        {"id": "svc", "type": "service", "position": {"x": 440, "y": 120}, "data": {"label": "Orders API"}}
+      ],
+      "edges": [
+        {"id": "e1", "source": "client", "target": "gw"},
+        {"id": "e2", "source": "gw", "target": "svc"}
+      ]
+    },
+    "rubric": [
+      {"key": "shared-counter", "title": "Counters live in shared fast storage", "description": "A cache is the shared, low-latency counter store every instance reads.", "weight": 25, "kind": "COMPONENT", "nodeType": "CACHE", "required": true},
+      {"key": "gateway", "title": "The limit is enforced at the edge", "description": "A gateway is the single choke point before requests fan out to services.", "weight": 10, "kind": "COMPONENT", "nodeType": "GATEWAY", "required": false},
+      {"key": "p99", "title": "The check is cheap", "description": "p99 latency must stay at or below 100 ms.", "weight": 25, "kind": "METRIC", "metric": "p99_latency_ms", "operator": "LTE", "threshold": 100, "required": true},
+      {"key": "errors", "title": "The limiter rarely rejects valid traffic", "description": "Observed error rate must stay at or below 1%.", "weight": 20, "kind": "METRIC", "metric": "error_rate", "operator": "LTE", "threshold": 0.01, "required": true},
+      {"key": "completion", "title": "Allowed requests still complete", "description": "At least 99% of offered requests must complete.", "weight": 20, "kind": "METRIC", "metric": "completion_rate", "operator": "GTE", "threshold": 0.99, "required": false}
+    ],
+    "passing_score": 70,
+    "time_limit_seconds": 1800
+  },
+  {
+    "slug": "chat-service",
+    "title": "Design a Real-Time Chat Service",
+    "summary": "Deliver messages between online and offline users with ordering and durability.",
+    "difficulty": "MEDIUM",
+    "tags": ["websockets", "messaging", "persistence"],
+    "scenario": "normal",
+    "description": "Design a chat service for one-to-one and group conversations. Messages must be delivered quickly to online recipients, stored durably for offline ones, and shown in a consistent order per conversation. Fan-out for a large group is the part that separates a toy from a system.",
+    "functional_requirements": [
+      "Send a message to a conversation.",
+      "Deliver to online recipients in real time.",
+      "Store history so offline recipients can catch up.",
+      "Preserve per-conversation ordering."
+    ],
+    "non_functional_requirements": [
+      "Message delivery p99 under 300 ms at the simulated load.",
+      "No message may be lost once acknowledged.",
+      "A single service instance failure must not drop conversations."
+    ],
+    "starter_topology": {
+      "nodes": [
+        {"id": "client", "type": "client", "position": {"x": 0, "y": 120}, "data": {"label": "Chat client"}},
+        {"id": "lb", "type": "load_balancer", "position": {"x": 220, "y": 120}, "data": {"label": "Load balancer"}},
+        {"id": "chat", "type": "service", "position": {"x": 440, "y": 120}, "data": {"label": "Chat service"}},
+        {"id": "db", "type": "database", "position": {"x": 660, "y": 200}, "data": {"label": "Message store"}}
+      ],
+      "edges": [
+        {"id": "e1", "source": "client", "target": "lb"},
+        {"id": "e2", "source": "lb", "target": "chat"},
+        {"id": "e3", "source": "chat", "target": "db"}
+      ]
+    },
+    "rubric": [
+      {"key": "queue", "title": "Messages go through a durable queue", "description": "A queue decouples accepting a message from fanning it out, and survives a consumer restart.", "weight": 20, "kind": "COMPONENT", "nodeType": "QUEUE", "required": true},
+      {"key": "cache", "title": "Presence and recent history are cached", "description": "A cache keeps the hot conversation window off the database.", "weight": 15, "kind": "COMPONENT", "nodeType": "CACHE", "required": false},
+      {"key": "redundant-service", "title": "The chat service survives one instance failing", "description": "At least two service instances so a single failure does not drop conversations.", "weight": 15, "kind": "REDUNDANCY", "nodeType": "SERVICE", "threshold": 2, "required": false},
+      {"key": "p99", "title": "Delivery latency stays low", "description": "p99 latency must stay at or below 300 ms.", "weight": 20, "kind": "METRIC", "metric": "p99_latency_ms", "operator": "LTE", "threshold": 300, "required": true},
+      {"key": "errors", "title": "Messages rarely fail", "description": "Observed error rate must stay at or below 2%.", "weight": 15, "kind": "METRIC", "metric": "error_rate", "operator": "LTE", "threshold": 0.02, "required": true},
+      {"key": "completion", "title": "Offered messages are served", "description": "At least 98% of offered requests must complete.", "weight": 15, "kind": "METRIC", "metric": "completion_rate", "operator": "GTE", "threshold": 0.98, "required": false}
+    ],
+    "passing_score": 70,
+    "time_limit_seconds": 2700
+  },
+  {
+    "slug": "news-feed",
+    "title": "Design a Social News Feed",
+    "summary": "Serve a personalized, ranked feed to hundreds of millions of readers.",
+    "difficulty": "MEDIUM",
+    "tags": ["fan-out", "caching", "cdn", "ranking"],
+    "scenario": "traffic_spike",
+    "description": "Design the read path for a social feed: a user opens the app and sees recent posts from the people they follow, ranked. The write path is a celebrity posting to 50 million followers; the read path is everybody refreshing. The classic tension is fan-out on write versus fan-out on read, and the design has to say which one it chose and why.",
+    "functional_requirements": [
+      "Return a ranked feed page for a user.",
+      "Accept new posts and make them visible to followers.",
+      "Support pagination without duplicates or gaps."
+    ],
+    "non_functional_requirements": [
+      "Feed p99 under 400 ms at the simulated load.",
+      "A celebrity post must not stall every follower's feed generation.",
+      "Reads must survive the database being slow."
+    ],
+    "starter_topology": {
+      "nodes": [
+        {"id": "client", "type": "client", "position": {"x": 0, "y": 120}, "data": {"label": "Mobile app"}},
+        {"id": "cdn", "type": "cdn", "position": {"x": 220, "y": 80}, "data": {"label": "CDN"}},
+        {"id": "api", "type": "service", "position": {"x": 440, "y": 120}, "data": {"label": "Feed API"}},
+        {"id": "db", "type": "database", "position": {"x": 660, "y": 200}, "data": {"label": "Feed store"}}
+      ],
+      "edges": [
+        {"id": "e1", "source": "client", "target": "cdn"},
+        {"id": "e2", "source": "cdn", "target": "api"},
+        {"id": "e3", "source": "api", "target": "db"}
+      ]
+    },
+    "rubric": [
+      {"key": "cdn", "title": "Static assets and cacheable pages sit at the edge", "description": "A CDN keeps the expensive part of a feed refresh close to the reader.", "weight": 15, "kind": "COMPONENT", "nodeType": "CDN", "required": false},
+      {"key": "cache", "title": "The hot feed is cached", "description": "Most readers refresh the same top page; a cache absorbs that.", "weight": 20, "kind": "COMPONENT", "nodeType": "CACHE", "required": true},
+      {"key": "queue", "title": "Fan-out runs asynchronously", "description": "A queue lets post fan-out happen off the request path.", "weight": 15, "kind": "COMPONENT", "nodeType": "QUEUE", "required": false},
+      {"key": "p99", "title": "Feed latency stays low", "description": "p99 latency must stay at or below 400 ms.", "weight": 20, "kind": "METRIC", "metric": "p99_latency_ms", "operator": "LTE", "threshold": 400, "required": true},
+      {"key": "errors", "title": "Feeds rarely fail to load", "description": "Observed error rate must stay at or below 3%.", "weight": 15, "kind": "METRIC", "metric": "error_rate", "operator": "LTE", "threshold": 0.03, "required": true},
+      {"key": "completion", "title": "Requests are served, not dropped", "description": "At least 95% of offered requests must complete.", "weight": 15, "kind": "METRIC", "metric": "completion_rate", "operator": "GTE", "threshold": 0.95, "required": false}
+    ],
+    "passing_score": 70,
+    "time_limit_seconds": 2700
+  },
+  {
+    "slug": "ticketmaster",
+    "title": "Design a Ticket Booking System",
+    "summary": "Sell the last seat to exactly one buyer while thousands of people click at once.",
+    "difficulty": "HARD",
+    "tags": ["consistency", "locking", "queueing", "caching"],
+    "scenario": "flash_sale",
+    "description": "Design the core of a ticketing platform: browse events, hold seats, and pay for them. The hard part is the flash sale for a popular event: a seat must never be sold twice, a hold must expire, and a payment that succeeds must not lose its seats to a timeout. Think about where the authoritative lock lives and what happens when each part of the flow fails.",
+    "functional_requirements": [
+      "List events and their remaining seats.",
+      "Hold a seat for a limited window.",
+      "Complete a purchase, or release the hold on expiry.",
+      "Never sell one seat to two buyers."
+    ],
+    "non_functional_requirements": [
+      "p99 under 500 ms during the simulated flash sale.",
+      "Seat inventory must stay consistent even when a service instance dies mid-hold.",
+      "Waiting users should be queued rather than timing out en masse."
+    ],
+    "starter_topology": {
+      "nodes": [
+        {"id": "client", "type": "client", "position": {"x": 0, "y": 120}, "data": {"label": "Buyer"}},
+        {"id": "lb", "type": "load_balancer", "position": {"x": 220, "y": 120}, "data": {"label": "Load balancer"}},
+        {"id": "booking", "type": "service", "position": {"x": 440, "y": 120}, "data": {"label": "Booking service"}},
+        {"id": "db", "type": "database", "position": {"x": 660, "y": 200}, "data": {"label": "Inventory"}}
+      ],
+      "edges": [
+        {"id": "e1", "source": "client", "target": "lb"},
+        {"id": "e2", "source": "lb", "target": "booking"},
+        {"id": "e3", "source": "booking", "target": "db"}
+      ]
+    },
+    "rubric": [
+      {"key": "cache", "title": "Seat maps and hot inventory are cached", "description": "Browsing is read-heavy; the cache keeps the database for the sale.", "weight": 15, "kind": "COMPONENT", "nodeType": "CACHE", "required": false},
+      {"key": "queue", "title": "Waiting room uses a queue", "description": "A queue absorbs the surge so the booking service is not the queue.", "weight": 15, "kind": "COMPONENT", "nodeType": "QUEUE", "required": false},
+      {"key": "db-redundancy", "title": "Inventory survives a database instance failing", "description": "At least two database nodes so one failure does not lose seat state.", "weight": 20, "kind": "REDUNDANCY", "nodeType": "DATABASE", "threshold": 2, "required": true},
+      {"key": "p99", "title": "Checkout stays responsive in the surge", "description": "p99 latency must stay at or below 500 ms.", "weight": 20, "kind": "METRIC", "metric": "p99_latency_ms", "operator": "LTE", "threshold": 500, "required": true},
+      {"key": "errors", "title": "Purchases rarely fail", "description": "Observed error rate must stay at or below 2%.", "weight": 15, "kind": "METRIC", "metric": "error_rate", "operator": "LTE", "threshold": 0.02, "required": true},
+      {"key": "accounting", "title": "The run's accounting reconciles", "description": "Offered requests must equal served + failed + queued; a run that loses requests cannot be trusted.", "weight": 15, "kind": "METRIC", "metric": "reconciles", "operator": "EQ", "threshold": 1, "required": true}
+    ],
+    "passing_score": 70,
+    "time_limit_seconds": 3600
+  },
+  {
+    "slug": "payment-ledger",
+    "title": "Design a Payment Ledger",
+    "summary": "Move money between accounts exactly once, with an audit trail that balances.",
+    "difficulty": "HARD",
+    "tags": ["consistency", "idempotency", "security", "audit"],
+    "scenario": "normal",
+    "description": "Design the ledger behind a payments product: transfer money between accounts, never double-spend, and always be able to explain a balance. The defining constraint is that every debit has a matching credit, forever, even when a request is retried or a consumer crashes after doing the work but before acknowledging it.",
+    "functional_requirements": [
+      "Transfer money between accounts atomically.",
+      "Make retries idempotent: the same request never moves money twice.",
+      "Expose an auditable history for any account.",
+      "Reject transfers that would overdraw."
+    ],
+    "non_functional_requirements": [
+      "No lost or duplicated transfer under retries or restarts.",
+      "p99 under 300 ms.",
+      "Authentication and authorization sit in front of every write."
+    ],
+    "starter_topology": {
+      "nodes": [
+        {"id": "client", "type": "client", "position": {"x": 0, "y": 120}, "data": {"label": "Payment client"}},
+        {"id": "auth", "type": "auth", "position": {"x": 220, "y": 60}, "data": {"label": "Identity"}},
+        {"id": "ledger", "type": "service", "position": {"x": 440, "y": 120}, "data": {"label": "Ledger service"}},
+        {"id": "db", "type": "database", "position": {"x": 660, "y": 200}, "data": {"label": "Ledger store"}}
+      ],
+      "edges": [
+        {"id": "e1", "source": "client", "target": "auth"},
+        {"id": "e2", "source": "auth", "target": "ledger"},
+        {"id": "e3", "source": "ledger", "target": "db"}
+      ]
+    },
+    "rubric": [
+      {"key": "auth", "title": "Every write is authenticated", "description": "An identity component in front of the ledger.", "weight": 10, "kind": "COMPONENT", "nodeType": "AUTH", "required": true},
+      {"key": "queue", "title": "Transfers are durably queued", "description": "A queue lets an accepted transfer survive a crash before it is applied.", "weight": 15, "kind": "COMPONENT", "nodeType": "QUEUE", "required": false},
+      {"key": "db-redundancy", "title": "The ledger store survives an instance failing", "description": "At least two database nodes for the authoritative record.", "weight": 20, "kind": "REDUNDANCY", "nodeType": "DATABASE", "threshold": 2, "required": true},
+      {"key": "errors", "title": "Transfers almost never fail", "description": "Observed error rate must stay at or below 0.5%.", "weight": 25, "kind": "METRIC", "metric": "error_rate", "operator": "LTE", "threshold": 0.005, "required": true},
+      {"key": "completion", "title": "Accepted transfers complete", "description": "At least 99.9% of offered requests must complete.", "weight": 20, "kind": "METRIC", "metric": "completion_rate", "operator": "GTE", "threshold": 0.999, "required": true},
+      {"key": "p99", "title": "The ledger answers quickly", "description": "p99 latency must stay at or below 300 ms.", "weight": 10, "kind": "METRIC", "metric": "p99_latency_ms", "operator": "LTE", "threshold": 300, "required": false}
+    ],
+    "passing_score": 75,
+    "time_limit_seconds": 3600
+  },
+  {
+    "slug": "distributed-cache",
+    "title": "Design a Distributed Cache",
+    "summary": "Build a sharded, replicated cache with eviction and consistent hashing.",
+    "difficulty": "MEDIUM",
+    "tags": ["caching", "sharding", "replication", "hashing"],
+    "scenario": "normal",
+    "description": "Design a cache cluster that many services use over the network: get, put, delete, TTL, and eviction. Data is sharded across nodes, each shard is replicated, and adding a node must not reshuffle every key. The interesting parts are the failure modes: a node dying, a hot key, and a client reconnecting to a shard whose topology just changed.",
+    "functional_requirements": [
+      "Get, put, delete and TTL per key.",
+      "Shard keys across nodes.",
+      "Replicate each shard so one node failure loses nothing.",
+      "Evict under a memory bound."
+    ],
+    "non_functional_requirements": [
+      "p99 under 100 ms.",
+      "Adding or removing a node moves O(1/N) of the keys, not everything.",
+      "A hot key must not take down its shard."
+    ],
+    "starter_topology": {
+      "nodes": [
+        {"id": "client", "type": "client", "position": {"x": 0, "y": 120}, "data": {"label": "Service client"}},
+        {"id": "proxy", "type": "load_balancer", "position": {"x": 220, "y": 120}, "data": {"label": "Cache proxy"}},
+        {"id": "cache", "type": "cache", "position": {"x": 440, "y": 120}, "data": {"label": "Cache node"}}
+      ],
+      "edges": [
+        {"id": "e1", "source": "client", "target": "proxy"},
+        {"id": "e2", "source": "proxy", "target": "cache"}
+      ]
+    },
+    "rubric": [
+      {"key": "replicas", "title": "Data is replicated across nodes", "description": "At least three cache nodes so one shard loss is survivable.", "weight": 30, "kind": "REDUNDANCY", "nodeType": "CACHE", "threshold": 3, "required": true},
+      {"key": "p99", "title": "Reads are fast", "description": "p99 latency must stay at or below 100 ms.", "weight": 25, "kind": "METRIC", "metric": "p99_latency_ms", "operator": "LTE", "threshold": 100, "required": true},
+      {"key": "errors", "title": "Lookups rarely fail", "description": "Observed error rate must stay at or below 1%.", "weight": 20, "kind": "METRIC", "metric": "error_rate", "operator": "LTE", "threshold": 0.01, "required": true},
+      {"key": "utilization", "title": "No node runs saturated", "description": "Peak utilization must stay at or below 90%.", "weight": 25, "kind": "METRIC", "metric": "utilization", "operator": "LTE", "threshold": 90, "required": false}
+    ],
+    "passing_score": 70,
+    "time_limit_seconds": 2700
+  },
+  {
+    "slug": "video-streaming",
+    "title": "Design a Video Streaming Platform",
+    "summary": "Upload, transcode, and stream video to viewers on every kind of connection.",
+    "difficulty": "EXPERT",
+    "tags": ["cdn", "storage", "transcoding", "adaptive-bitrate"],
+    "scenario": "normal",
+    "description": "Design a platform like YouTube at the level of the core paths: creators upload a video, the platform transcodes it into adaptive-bitrate renditions, and viewers stream it from the edge, seeking instantly and degrading gracefully on a bad connection. Think about the storage split (blobs versus metadata), the transcode fan-out, and why the last mile is someone else's CDN.",
+    "functional_requirements": [
+      "Upload a video and track its processing state.",
+      "Transcode into multiple resolutions and bitrates.",
+      "Stream with adaptive bitrate and seeking.",
+      "Serve manifests and segments from the edge."
+    ],
+    "non_functional_requirements": [
+      "Startup time under 250 ms p99 for the manifest path.",
+      "One transcode worker failure must not lose an upload.",
+      "Playback must not stutter when the origin is slow."
+    ],
+    "starter_topology": {
+      "nodes": [
+        {"id": "client", "type": "client", "position": {"x": 0, "y": 120}, "data": {"label": "Viewer"}},
+        {"id": "cdn", "type": "cdn", "position": {"x": 220, "y": 80}, "data": {"label": "CDN"}},
+        {"id": "api", "type": "service", "position": {"x": 440, "y": 120}, "data": {"label": "Playback API"}},
+        {"id": "storage", "type": "storage", "position": {"x": 660, "y": 200}, "data": {"label": "Video segments"}}
+      ],
+      "edges": [
+        {"id": "e1", "source": "client", "target": "cdn"},
+        {"id": "e2", "source": "cdn", "target": "api"},
+        {"id": "e3", "source": "api", "target": "storage"}
+      ]
+    },
+    "rubric": [
+      {"key": "cdn", "title": "Segments are served from the edge", "description": "A CDN is the only way the last mile is not the origin's problem.", "weight": 20, "kind": "COMPONENT", "nodeType": "CDN", "required": true},
+      {"key": "storage", "title": "Blobs live in object storage", "description": "Video segments belong in storage, not in a database row.", "weight": 15, "kind": "COMPONENT", "nodeType": "STORAGE", "required": true},
+      {"key": "queue", "title": "Transcoding is queued", "description": "A queue decouples upload acceptance from a long transcode.", "weight": 15, "kind": "COMPONENT", "nodeType": "QUEUE", "required": false},
+      {"key": "worker-redundancy", "title": "Transcode workers survive one failure", "description": "At least two worker instances so an upload is not lost with one.", "weight": 10, "kind": "REDUNDANCY", "nodeType": "WORKER", "threshold": 2, "required": false},
+      {"key": "p99", "title": "Playback start stays fast", "description": "p99 latency must stay at or below 250 ms.", "weight": 20, "kind": "METRIC", "metric": "p99_latency_ms", "operator": "LTE", "threshold": 250, "required": true},
+      {"key": "errors", "title": "Playback rarely fails", "description": "Observed error rate must stay at or below 1%.", "weight": 10, "kind": "METRIC", "metric": "error_rate", "operator": "LTE", "threshold": 0.01, "required": true},
+      {"key": "quality", "title": "The evaluator rates the architecture", "description": "The evaluator's overall score must be at least 70.", "weight": 10, "kind": "EVALUATION", "threshold": 70, "required": false}
+    ],
+    "passing_score": 75,
+    "time_limit_seconds": 3600
+  }
+]

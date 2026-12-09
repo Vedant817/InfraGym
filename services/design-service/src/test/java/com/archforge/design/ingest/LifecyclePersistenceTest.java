@@ -47,7 +47,7 @@ import static org.mockito.Mockito.*;
 @DataJpaTest(properties = {"spring.jpa.hibernate.ddl-auto=validate", "spring.jpa.show-sql=false"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Import({SubmissionLifecycleListener.class, EvaluationListener.class, SimulationSummaryListener.class, LifecyclePersistenceTest.Beans.class})
+@Import({SubmissionLifecycleListener.class, EvaluationListener.class, SimulationSummaryListener.class, com.archforge.design.problems.ProblemProgressService.class, com.archforge.design.problems.ProblemScorer.class, LifecyclePersistenceTest.Beans.class})
 class LifecyclePersistenceTest {
     private static PostgreSQLContainer<?> container;
     private static String url;

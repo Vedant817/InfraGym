@@ -15,7 +15,7 @@ import { Failure, Loading } from "./resource-state";
  * the typed text, so the result described a different experiment from the one
  * the user asked for.
  */
-export function ScenarioField({ name, defaultValue, disabled }: { name: string; defaultValue?: string; disabled?: boolean }) {
+export function ScenarioField({ name, defaultValue, disabled, onChange }: { name: string; defaultValue?: string; disabled?: boolean; onChange?: (value: string) => void }) {
   const { authorization } = useSession();
   const load = useCallback((signal: AbortSignal) => api.scenarios(authorization, signal), [authorization]);
   const resource = useResource(load);
@@ -35,7 +35,7 @@ export function ScenarioField({ name, defaultValue, disabled }: { name: string; 
   }
   return <div className="stack">
     <label>Scenario
-      <select name={name} value={selected} required disabled={disabled} aria-describedby={description ? `${name}-help` : undefined} onChange={(event) => setValue(event.target.value)}>
+      <select name={name} value={selected} required disabled={disabled} aria-describedby={description ? `${name}-help` : undefined} onChange={(event) => { setValue(event.target.value); onChange?.(event.target.value); }}>
         {unresolved && <option value="">Choose a workload</option>}
         {options.map((option) => <option key={option.value} value={option.value}>{option.displayName}</option>)}
       </select>

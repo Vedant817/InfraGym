@@ -5,6 +5,7 @@ import com.archforge.contracts.event.EvaluationLifecycleEvent;
 import com.archforge.design.domain.Evaluation;
 import com.archforge.design.domain.Evaluation.Finding;
 import com.archforge.design.domain.SubmissionEventEntity;
+import com.archforge.design.problems.ProblemProgressService;
 import com.archforge.design.repository.EvaluationRepository;
 import com.archforge.design.repository.SubmissionEventRepository;
 import com.archforge.design.repository.SubmissionRepository;
@@ -43,17 +44,20 @@ public class EvaluationListener {
     private final SubmissionEventRepository events;
     private final ObjectMapper objectMapper;
     private final MeterRegistry meterRegistry;
+    private final ProblemProgressService problemProgress;
 
     public EvaluationListener(EvaluationRepository evaluations,
                               SubmissionRepository submissions,
                               SubmissionEventRepository events,
                               ObjectMapper objectMapper,
-                              MeterRegistry meterRegistry) {
+                              MeterRegistry meterRegistry,
+                              ProblemProgressService problemProgress) {
         this.evaluations = evaluations;
         this.submissions = submissions;
         this.events = events;
         this.objectMapper = objectMapper;
         this.meterRegistry = meterRegistry;
+        this.problemProgress = problemProgress;
     }
 
     @KafkaListener(
@@ -123,6 +127,12 @@ public class EvaluationListener {
         // only after the verdict itself has been stored in this transaction.
         submission.transitionTo(com.archforge.contracts.lifecycle.SubmissionStatus.COMPLETED);
         submissions.save(submission);
+
+        // Same transaction as the verdict: a problem result and its leaderboard fold commit
+        // with the evaluation that justifies them, or not at all.
+        if (submission.getProblemId() != null) {
+            problemProgress.record(submission);
+        }
 
         meterRegistry.counter("design.evaluation.recorded", "verdict", event.verdict()).increment();
         if (event.degraded()) {

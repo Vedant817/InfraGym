@@ -7,6 +7,7 @@ import com.archforge.design.canvas.CanvasRepository;
 import com.archforge.design.canvas.TopologySnapshot;
 import com.archforge.design.domain.DesignEntity;
 import com.archforge.design.domain.SubmissionEntity;
+import com.archforge.design.repository.ProblemRepository;
 import com.archforge.design.repository.SubmissionRepository;
 import com.archforge.design.repository.DesignRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -44,6 +45,7 @@ public class SubmissionService {
     private final SubmissionRepository submissions;
     private final DesignRepository designs;
     private final CanvasRepository canvases;
+    private final ProblemRepository problems;
     private final SubmissionEventPublisher publisher;
     private final ObjectMapper objectMapper;
     private final MeterRegistry meterRegistry;
@@ -51,12 +53,14 @@ public class SubmissionService {
     public SubmissionService(SubmissionRepository submissions,
                              DesignRepository designs,
                              CanvasRepository canvases,
+                             ProblemRepository problems,
                              SubmissionEventPublisher publisher,
                              ObjectMapper objectMapper,
                              MeterRegistry meterRegistry) {
         this.submissions = submissions;
         this.designs = designs;
         this.canvases = canvases;
+        this.problems = problems;
         this.publisher = publisher;
         this.objectMapper = objectMapper;
         this.meterRegistry = meterRegistry;
@@ -70,9 +74,19 @@ public class SubmissionService {
      */
     @Transactional
     public SubmissionEntity submit(UUID designId, String userId, String scenario,
-                                    String scenarioNotes, String sessionId) {
+                                    String scenarioNotes, String sessionId, UUID problemId) {
         DesignEntity design = designs.findByIdAndUserId(designId, userId)
                 .orElseThrow(() -> new DesignNotFoundException(designId));
+
+        // Resolved before anything is stored: a run that claims to answer a problem that does
+        // not exist (or was never published) would be scored against nothing and still count
+        // as an attempt in the user's history.
+        if (problemId != null) {
+            problems.findById(problemId)
+                    .filter(candidate -> candidate.getStatus().isPublic())
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "No published problem with id " + problemId));
+        }
 
         var document = canvases.findByDesignIdAndUserId(designId.toString(), userId)
                 .orElseThrow(() -> new IllegalStateException(
@@ -91,6 +105,7 @@ public class SubmissionService {
                 resolvedScenario.getValue(),
                 scenarioNotes,
                 toJson(topology), topology, Instant.now(), submissionId);
+        submission.attachProblem(problemId);
 
         submissions.save(submission);
         meterRegistry.counter("design.submission.created").increment();

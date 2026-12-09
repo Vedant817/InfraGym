@@ -53,6 +53,10 @@ public class SubmissionEntity {
     @Column(name = "simulation_id")
     private UUID simulationId;
 
+    /** The problem this run answers, when it was started from the problem library. */
+    @Column(name = "problem_id")
+    private UUID problemId;
+
     @Column(name = "correlation_id")
     private UUID correlationId;
 
@@ -160,6 +164,18 @@ public class SubmissionEntity {
             return true;
         }
         return simulationId.equals(candidate);
+    }
+
+    /** Records which problem this run answers. Only ever set once. */
+    public boolean attachProblem(UUID candidate) {
+        if (candidate == null) {
+            return false;
+        }
+        if (problemId == null) {
+            this.problemId = candidate;
+            return true;
+        }
+        return problemId.equals(candidate);
     }
 
     public boolean ownedBy(String candidateUser) {
