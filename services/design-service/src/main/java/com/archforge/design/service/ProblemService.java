@@ -217,10 +217,22 @@ public class ProblemService {
                 ? null : "%" + q.trim().toLowerCase(Locale.ROOT) + "%";
         String tagPattern = tag == null || tag.isBlank()
                 ? null : "%\"" + tag.trim().toLowerCase(Locale.ROOT) + "\"%";
-        return problems.search(statusFilter, mine ? userId : null, filter, like, tagPattern,
-                        PageRequest.of(0, clamp(limit)))
-                .stream()
-                .map(this::summary)
+        List<ProblemEntity> found = problems.search(statusFilter, mine ? userId : null, filter,
+                like, tagPattern, PageRequest.of(0, clamp(limit)));
+        java.util.Map<UUID, long[]> counts = new java.util.HashMap<>();
+        if (!found.isEmpty()) {
+            for (Object[] row : results.countsByProblemIds(
+                    found.stream().map(ProblemEntity::getId).toList())) {
+                counts.put((UUID) row[0], new long[]{
+                        ((Number) row[1]).longValue(),
+                        row[2] == null ? 0 : ((Number) row[2]).longValue()});
+            }
+        }
+        return found.stream()
+                .map(problem -> {
+                    long[] count = counts.getOrDefault(problem.getId(), new long[]{0, 0});
+                    return summary(problem, count[0], count[1]);
+                })
                 .toList();
     }
 
@@ -303,12 +315,16 @@ public class ProblemService {
     // ------------------------------------------------------------------ helpers
 
     private ProblemDtos.ProblemSummary summary(ProblemEntity problem) {
+        return summary(problem, results.countByProblemId(problem.getId()),
+                results.countByProblemIdAndPassedTrue(problem.getId()));
+    }
+
+    private ProblemDtos.ProblemSummary summary(ProblemEntity problem, long attempts, long solved) {
         return new ProblemDtos.ProblemSummary(problem.getId(), problem.getSlug(), problem.getTitle(),
                 problem.getSummary(), problem.getDifficulty().name(), readTags(problem.getTags()),
                 problem.getScenario(), problem.getStatus().name(), problem.getAuthorId(),
                 problem.getAuthorName(), problem.getPublishedAt(), problem.getUpdatedAt(),
-                results.countByProblemId(problem.getId()),
-                results.countByProblemIdAndPassedTrue(problem.getId()));
+                attempts, solved);
     }
 
     private ProblemEntity findBySlugOrId(String slugOrId) {

@@ -23,4 +23,22 @@ public interface ProblemResultRepository extends JpaRepository<ProblemResultEnti
     long countByProblemIdAndPassedTrue(UUID problemId);
 
     long countByUserId(String userId);
+
+    /**
+     * Attempts and solves for a page of problems in one query.
+     *
+     * The catalog used to run two counts per row -- 2N+1 queries for N problems --
+     * which is invisible with ten problems and is the catalog's whole cost at a
+     * few hundred concurrent readers.
+     */
+    @org.springframework.data.jpa.repository.Query("""
+            SELECT r.problemId, COUNT(r),
+                   SUM(CASE WHEN r.passed = true THEN 1 ELSE 0 END)
+            FROM ProblemResultEntity r
+            WHERE r.problemId IN :problemIds
+            GROUP BY r.problemId
+            """)
+    java.util.List<Object[]> countsByProblemIds(
+            @org.springframework.data.repository.query.Param("problemIds")
+            java.util.Collection<UUID> problemIds);
 }

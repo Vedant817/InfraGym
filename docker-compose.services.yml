@@ -190,6 +190,9 @@ services:
       ARCHFORGE_SECURITY_DESIGN_ADMIN_PASSWORD: ${DESIGN_ADMIN_PASSWORD:-}
       ARCHFORGE_AUTH_SECRET: ${ARCHFORGE_AUTH_SECRET:?set ARCHFORGE_AUTH_SECRET in .env}
       GATEWAY_ALLOWED_ORIGINS: ${GATEWAY_ALLOWED_ORIGINS:-http://localhost:3000}
+      # Per-minute budgets, raised for load testing without editing the image.
+      GATEWAY_REQUESTS_PER_MINUTE: ${GATEWAY_REQUESTS_PER_MINUTE:-60}
+      GATEWAY_AUTH_REQUESTS_PER_MINUTE: ${GATEWAY_AUTH_REQUESTS_PER_MINUTE:-300}
     depends_on:
       valkey:
         condition: service_healthy
