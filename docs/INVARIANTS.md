@@ -18,9 +18,9 @@ it but the code's intention.
 | 9 | A stored session is a Bearer token and nothing else | `defects.test.mjs` | example |
 | 10 | A 401 clears the stored session only if it still holds the credential the failed request used | `api.test.mjs` | example |
 | 11 | Reserved identities (Basic accounts, bootstrap admin) cannot be registered | `AuthServiceTest.reservedIdentitiesCannotBeClaimedByRegistration` | example |
-| 12 | Rubric weight sums cannot overflow | `ProblemScorer` uses `long` | **open** -- no property test |
+| 12 | Rubric weight sums cannot overflow | `ProblemScorerTest.arbitrarilyLargeWeightsAlwaysProduceTheWeightedShare` | **proven** (50 generated weight pairs) |
 | 13 | A published problem cannot be rewritten by a stale draft save | `ProblemRepository.findByIdForUpdate` | **open** -- the lock has no concurrent test |
 | 14 | One submission is scored at most once | `problem_results` primary key; `ProblemProgressPersistenceTest` | example |
 
-The next strongest cases to prove are #8, #13 and #12: each is a silent-wrong-answer
+The next strongest cases to prove are #8 and #13: each is a silent-wrong-answer
 failure, and each can be tested without a browser.

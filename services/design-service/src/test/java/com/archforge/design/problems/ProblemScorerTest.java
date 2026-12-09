@@ -223,4 +223,34 @@ class ProblemScorerTest {
         assertThat(score.outcomes()).hasSize(1);
         assertThat(score.outcomes().get(0).key()).isEqualTo("evaluation");
     }
+
+    /**
+     * Invariant: the weighted share never overflows into a negative or out-of-range score.
+     *
+     * Weights are user data. Two criteria near {@code Integer.MAX_VALUE} used to sum past
+     * {@code int} and produce a negative score, which a leaderboard would read as a
+     * catastrophically bad run. The accumulators are {@code long}; this checks the result
+     * against an independently computed expected value over generated weights.
+     */
+    @Test
+    void arbitrarilyLargeWeightsAlwaysProduceTheWeightedShare() {
+        java.util.Random random = new java.util.Random(11);
+        for (int trial = 0; trial < 50; trial++) {
+            int passing = 1 + random.nextInt(Integer.MAX_VALUE - 1);
+            int failing = 1 + random.nextInt(Integer.MAX_VALUE - 1);
+            ProblemEntity problem = problem(List.of(
+                    new RubricCriterion("a", "A", null, passing,
+                            RubricCriterion.Kind.COMPONENT, null, null, 0, "CACHE", false),
+                    new RubricCriterion("b", "B", null, failing,
+                            RubricCriterion.Kind.COMPONENT, null, null, 0, "QUEUE", false)), 50);
+
+            ProblemScore score = score(problem, TWO_SERVICES,
+                    simulation(100, 100, 0, 1000, true), List.of());
+
+            long expected = Math.round(100.0 * passing / ((long) passing + failing));
+            assertThat(score.totalScore()).as("trial %d", trial)
+                    .isEqualTo((int) expected)
+                    .isBetween(0, 100);
+        }
+    }
 }
