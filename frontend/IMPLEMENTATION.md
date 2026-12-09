@@ -160,6 +160,15 @@ All paths below are relative to `frontend/`.
 | `lib/format.ts` | Unknown-safe measurements, rate formatting, timestamps, and terminal states. |
 | `lib/use-resource.ts` | Abortable resource loading and explicit retry state. |
 | `lib/use-submission.ts` | Non-overlapping polling, backoff, cancellation, and last-success retention. |
+| `app/problems/page.tsx` | Problem catalog route. |
+| `app/problems/[slug]/page.tsx` | Problem brief, rubric and leaderboard route. |
+| `app/problems/new/page.tsx` | Propose or edit a problem route (edit via `?edit=<id>`). |
+| `app/leaderboard/page.tsx` | Cross-problem leaderboard route. |
+| `components/problem-catalog.tsx` | Filterable problem list with author's status visible. |
+| `components/problem-workspace.tsx` | Brief renderer, rubric table, per-problem leaderboard, start-solving, and the review actions. |
+| `components/problem-proposal.tsx` | Contribution form: brief, starter topology, rubric editor, review submission. |
+| `components/leaderboard.tsx` | Global ranking table. |
+| `components/results/problem-result-panel.tsx` | Rubric verdict per run, observed vs expected per criterion. |
 | `tests/api.test.mjs` | Endpoint, payload, authentication, 204, and error-path contract tests. |
 | `tests/contracts.test.mjs` | Unknown-data, terminal-state, allowlist, parameters, and serialization tests. |
 | `tests/defects.test.mjs` | Label resolution, rejected-run handling, pre-flight, and session restore. |
@@ -175,7 +184,7 @@ was present at preflight and was not edited by this implementation.
 
 ## Validation results and limits
 
-Typecheck and ESLint pass. All 25 tests pass. The production build passes and emits the
+Typecheck and ESLint pass. All 28 tests pass (session, proxy and problem routes). The production build passes and emits the
 design, run-history, run-inspection, and API-proxy routes. Node emits a non-failing
 module-type detection warning during tests. Next.js emits a non-failing warning about an
 unrelated home-directory lockfile outside this repository.
