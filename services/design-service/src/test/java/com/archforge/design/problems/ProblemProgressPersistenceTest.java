@@ -261,4 +261,38 @@ class ProblemProgressPersistenceTest {
         assertThat(second).isZero();
         assertThat(problems.count()).isEqualTo(first);
     }
+
+    /**
+     * Invariant #8: the evaluation and the simulation summary arrive on separate topics,
+     * so the evaluation can be consumed first. Scoring then would store a verdict computed
+     * from no measurements, and the result's primary key would refuse the corrected one.
+     */
+    @Test
+    void anEvaluationThatArrivesBeforeTheSummaryIsNotScored() {
+        ProblemEntity problem = publishedProblem();
+        var design = designs.saveAndFlush(com.archforge.design.domain.DesignEntity.create(
+                "solver", "Design", null, "normal", 1, 0));
+        SubmissionEntity submission = SubmissionEntity.create(UUID.randomUUID(), design.getId(),
+                "solver", "normal", null,
+                "{\"nodes\":[{\"id\":\"cache\",\"type\":\"cache\"}],\"edges\":[]}",
+                com.archforge.contracts.canvas.Topology.empty(), Instant.now(), null);
+        submission.attachProblem(problem.getId());
+        submissions.saveAndFlush(submission);
+
+        // The verdict arrives first: there is nothing measured to score yet.
+        assertThat(progress.record(submission)).isEmpty();
+        assertThat(results.findBySubmissionId(submission.getId())).isEmpty();
+
+        // The summary then lands with the measurements; the same call now scores.
+        SimulationEntity simulation = SimulationEntity.of(UUID.randomUUID(), submission.getId(), "normal");
+        simulation.apply("completed", 10, 10, 1000, 1000, 1000, 0, 0, "[]", null,
+                Instant.now(), Instant.now());
+        simulations.saveAndFlush(simulation);
+        submission.attachSimulation(simulation.getId());
+        submissions.saveAndFlush(submission);
+        metrics.upsertAll(List.of(new NodeMetric(simulation.getId(), "cache-1", "cache", 100,
+                5, 9, 10, 12, 0, 0, 500, 400, 20, 0.9, 0, false, null)));
+
+        assertThat(progress.record(submission)).isPresent();
+    }
 }

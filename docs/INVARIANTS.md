@@ -14,7 +14,7 @@ it but the code's intention.
 | 5 | Concurrent compare-and-set writes to one canvas have exactly one winner and a final revision of 2 | `ConditionalTopologyWriteTest.concurrentConditionalWritesHaveExactlyOneWinner` | **proven** against real MongoDB |
 | 6 | A submission's status never moves backwards and a terminal status is final | `SubmissionEntity.transitionTo`; `LifecyclePersistenceTest` | example |
 | 7 | A run's accounting reconciles: offered = served + failed + queued | `SimulationEntity.reconciles`; `LifecyclePersistenceTest` | example |
-| 8 | An evaluation that arrives before the simulation summary cannot store a score computed from nothing | `ProblemProgressService.record` (defers) | **open** -- no test delivers the events out of order |
+| 8 | An evaluation that arrives before the simulation summary cannot store a score computed from nothing | `ProblemProgressPersistenceTest.anEvaluationThatArrivesBeforeTheSummaryIsNotScored` | **proven** -- the evaluation-first order stores nothing, then scores once measurements exist |
 | 9 | A stored session is a Bearer token and nothing else | `defects.test.mjs` | example |
 | 10 | A 401 clears the stored session only if it still holds the credential the failed request used | `api.test.mjs` (50 generated pairs) | **proven** |
 | 11 | Reserved identities (Basic accounts, bootstrap admin) cannot be registered | `AuthServiceTest.reservedIdentitiesCannotBeClaimedByRegistration` | example |
@@ -22,5 +22,5 @@ it but the code's intention.
 | 13 | A published problem cannot be rewritten by a stale draft save | `ProblemRepository.findByIdForUpdate` | **open** -- the lock has no concurrent test |
 | 14 | One submission is scored at most once | `problem_results` primary key; `ProblemProgressPersistenceTest` | example |
 
-The next strongest cases to prove are #8 and #13: each is a silent-wrong-answer
-failure, and each can be tested without a browser.
+The next strongest case to prove is #13 (stale draft save versus publish), which needs a concurrent
+write against the locked row.
