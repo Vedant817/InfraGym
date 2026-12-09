@@ -28,12 +28,16 @@ FULL=false
 
 step() { printf '%-55s' "$1"; }
 ok() { echo "OK"; }
+# Docker Desktop's Windows port proxy occasionally resets a brand-new connection
+# under a burst of separate curl invocations. GETs are idempotent, so retrying is
+# correct; writes deliberately do not go through this.
+fetch() { curl -fsS --retry 3 --retry-all-errors "$@"; }
 
-step "service health (8080-8086)"
-for port in 8080 8081 8082 8083 8084 8085 8086; do
+step "service health (${SMOKE_PORTS:-8080 8081 8082 8083 8084 8085 8086})"
+for port in ${SMOKE_PORTS:-8080 8081 8082 8083 8084 8085 8086}; do
   healthy=false
   for _ in $(seq 1 10); do
-    if curl -fsS "http://localhost:$port/actuator/health" >/dev/null 2>&1; then healthy=true; break; fi
+    if fetch "http://localhost:$port/actuator/health" >/dev/null 2>&1; then healthy=true; break; fi
     sleep 2
   done
   $healthy || { echo "FAILED on :$port"; curl -s "http://localhost:$port/actuator/health" | head -c 400; echo; exit 1; }
@@ -41,7 +45,7 @@ done
 ok
 
 step "unauthenticated request is refused"
-code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/problems")
+code=$(curl -s --retry 2 --retry-connrefused -o /dev/null -w '%{http_code}' "$BASE/api/v1/problems")
 [[ "$code" == "401" ]] || { echo "FAILED (got $code)"; exit 1; }
 ok
 
@@ -56,24 +60,24 @@ else
   # Not a registered account: Basic is still a valid service credential.
   HEADER="Authorization: Basic $(printf '%s' "$AUTH" | base64 | tr -d '\n')"
 fi
-curl -fsS -H "$HEADER" "$BASE/api/v1/problems" >/dev/null
+fetch -H "$HEADER" "$BASE/api/v1/problems" >/dev/null
 ok
 
 step "the catalog has published problems"
-count=$(curl -fsS -H "$HEADER" "$BASE/api/v1/problems" \
+count=$(fetch -H "$HEADER" "$BASE/api/v1/problems" \
   | python -c 'import json,sys; print(len(json.load(sys.stdin)))')
 [[ "$count" -ge 8 ]] || { echo "FAILED (only $count)"; exit 1; }
 echo "OK ($count)"
 
 step "the global leaderboard answers"
-curl -fsS -H "$HEADER" "$BASE/api/v1/leaderboard" >/dev/null
+fetch -H "$HEADER" "$BASE/api/v1/leaderboard" >/dev/null
 ok
 
 step "create, read and delete a design"
 design=$(curl -fsS -X POST "$BASE/api/v1/designs" -H "$HEADER" -H 'Content-Type: application/json' \
   -d '{"name":"smoke test","description":"","scenario":"normal","topology":{"nodes":[],"edges":[]}}')
 design_id=$(printf '%s' "$design" | python -c 'import json,sys; print(json.load(sys.stdin)["id"])')
-curl -fsS -H "$HEADER" "$BASE/api/v1/designs/$design_id" >/dev/null
+fetch -H "$HEADER" "$BASE/api/v1/designs/$design_id" >/dev/null
 curl -fsS -X DELETE -H "$HEADER" "$BASE/api/v1/designs/$design_id" >/dev/null
 ok
 
@@ -87,7 +91,7 @@ if $FULL; then
   submission_id=$(printf '%s' "$submission" | python -c 'import json,sys; print(json.load(sys.stdin)["id"])')
   status=""
   for _ in $(seq 1 60); do
-    status=$(curl -fsS -H "$HEADER" "$BASE/api/v1/submissions/$submission_id" \
+    status=$(fetch -H "$HEADER" "$BASE/api/v1/submissions/$submission_id" \
       | python -c 'import json,sys; print(json.load(sys.stdin)["submission"]["status"])')
     case "$status" in completed|failed|rejected) break ;; esac
     sleep 3

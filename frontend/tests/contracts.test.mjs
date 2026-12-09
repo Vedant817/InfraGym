@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { latency, number, percent, terminal } from "../lib/format.ts";
 import { allowedRoute } from "../lib/proxy-policy.ts";
+import { retryDelayMs, isTransientFailure } from "../lib/use-resource.ts";
+import { ApiError } from "../lib/api.ts";
 import { newNode, parseParameters, serializeTopology } from "../lib/topology.ts";
 
 test("unmeasured and missing latency never become zero", () => {
@@ -63,4 +65,16 @@ test("serialization retains wire labels, nested parameters, and edge metadata wi
   assert.equal("selected" in saved.nodes[0], false);
   assert.equal("markerEnd" in saved.edges[0], false);
   assert.deepEqual(serializeTopology([], [], original), { nodes: [], edges: [] });
+});
+
+test("only failures a retry can fix are retried", () => {
+  // A dropped connection is a TypeError from fetch; an edge or a starting
+  // service answers 502/503/504. A 404 will never become a 200.
+  assert.equal(isTransientFailure(new TypeError("Failed to fetch")), true);
+  assert.equal(isTransientFailure(new ApiError(503, "unavailable")), true);
+  assert.equal(isTransientFailure(new ApiError(504, "timeout")), true);
+  assert.equal(isTransientFailure(new ApiError(404, "missing")), false);
+  assert.equal(isTransientFailure(new ApiError(400, "bad request")), false);
+  assert.equal(isTransientFailure(new Error("boom")), false);
+  assert.deepEqual([retryDelayMs(0), retryDelayMs(1)], [300, 900]);
 });

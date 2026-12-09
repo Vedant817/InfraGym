@@ -59,14 +59,18 @@ RUN mkdir -p /var/log/archforge && chown -R archforge:archforge /var/log/archfor
 
 USER archforge
 
-ENV ARCHFORGE_LOG_DIR=/var/log/archforge \
+ENV SERVER_PORT=${PORT} \
+    ARCHFORGE_LOG_DIR=/var/log/archforge \
     JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -Duser.timezone=UTC -Djava.security.egd=file:/dev/urandom"
 
 EXPOSE ${PORT}
 
 # Probes are permitted without credentials by every service's security config,
 # so requiring a credential here would make the container fail its own gate.
-HEALTHCHECK --interval=15s --timeout=5s --start-period=45s --retries=5 \
-    CMD wget -q -O- http://localhost:${PORT}/actuator/health/readiness || exit 1
+# /actuator/health, not the readiness group: probes are only exposed when the
+# service enables them, and this shared image must work for every service.
+# $SERVER_PORT, not $PORT: a build ARG is not present in the running container.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=5 \
+    CMD wget -q -O- http://127.0.0.1:${SERVER_PORT}/actuator/health || exit 1
 
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

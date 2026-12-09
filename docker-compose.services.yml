@@ -193,10 +193,12 @@ services:
     depends_on:
       valkey:
         condition: service_healthy
+      # Health, not mere existence: a gateway that starts routing before its
+      # downstream is ready answers the first requests with resets or 502s.
       design-service:
-        condition: service_started
+        condition: service_healthy
       graph-compiler:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
     logging: *default-logging
 
@@ -213,6 +215,6 @@ services:
       HOSTNAME: 0.0.0.0
     depends_on:
       api-gateway:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
     logging: *default-logging

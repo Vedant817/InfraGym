@@ -17,6 +17,8 @@ const PASSWORD = __ENV.LOADTEST_PASSWORD || "loadtest-long-password";
 const VUS = Number(__ENV.LOADTEST_VUS || 20);
 
 export const options = {
+  // Registering one account per virtual user is 100 BCrypt hashes in setup.
+  setupTimeout: "5m",
   scenarios: {
     readers: {
       executor: "ramping-vus",

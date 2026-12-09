@@ -77,11 +77,33 @@ horizontally (`docker compose up --scale simulation-engine=4` behind the same
 consumer group). The design service and gateway are stateless apart from their
 stores and can be replicated; the auth rate limiter and counters live in Valkey.
 
-The read paths were load-tested with 20 concurrent authenticated readers
-(`k6 run infrastructure/loadtest/api.js`): 848 requests, 0% failures,
-p95 catalog 50 ms, problem 22 ms, leaderboard 18 ms. The remaining cost is
-dominated by network + Postgres, not by authentication: replacing per-request
-BCrypt with signed tokens cut every API call by 5-6x.
+The read paths were load-tested with k6 (`infrastructure/loadtest/api.js`,
+one account per virtual user because the gateway limits per user):
+
+- 20 concurrent readers through the host port: 848 requests, 0% failures,
+  p95 catalog 50 ms, problem 22 ms, leaderboard 18 ms.
+- 100 concurrent readers inside the compose network: 4244 requests, 0%
+  failures, all checks passed, p95 catalog 129 ms, problem 43 ms,
+  leaderboard 33 ms.
+
+Run k6 from inside the compose network for capacity numbers:
+
+```bash
+docker run --rm --network archforge_default \
+  -v "$PWD/infrastructure/loadtest:/scripts:ro" \
+  -e BASE_URL=http://api-gateway:8080 -e LOADTEST_VUS=100 \
+  grafana/k6 run /scripts/api.js
+```
+
+From the host on Windows, Docker Desktop's port proxy can stall or reset
+fresh connections under a burst; that is the proxy, not the services (the
+design service's own actuator metrics showed sub-second maximums while the
+host-side run reported 30-second client waits). Judge capacity from the
+in-network run.
+
+The remaining cost is dominated by network + Postgres, not by
+authentication: replacing per-request BCrypt with signed tokens cut every API
+call by 5-6x, and gzip cuts the catalog payload from 4564 to 1482 bytes.
 
 ## Backup and restore
 
