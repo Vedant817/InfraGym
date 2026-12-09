@@ -1,0 +1,26 @@
+# Invariants
+
+Every implicit invariant the code relies on, with the evidence that holds it up.
+A row is only "proven" when a test checks it over generated inputs or a real
+dependency; "example" means one scenario is tested; "open" means nothing guards
+it but the code's intention.
+
+| # | Invariant | Where | Status |
+| --- | --- | --- | --- |
+| 1 | Whatever claims are issued are exactly what a verified token returns | `JwtCodecTest.everyGeneratedClaimSetRoundTrips` | **proven** (50 generated sets) |
+| 2 | Flipping any single bit of any signature byte is rejected | `JwtCodecTest.everySingleByteTamperOfTheSignatureIsRejected` | **proven** (every byte) |
+| 3 | A token signed with another secret, or expired, is rejected | `JwtCodecTest` | example |
+| 4 | The leaderboard fold never lowers a best score, always counts an attempt, and never moves the first-solve time | `LeaderboardEntryPropertyTest` | **proven** (3000 steps) |
+| 5 | Concurrent compare-and-set writes to one canvas have exactly one winner and a final revision of 2 | `ConditionalTopologyWriteTest.concurrentConditionalWritesHaveExactlyOneWinner` | **proven** against real MongoDB |
+| 6 | A submission's status never moves backwards and a terminal status is final | `SubmissionEntity.transitionTo`; `LifecyclePersistenceTest` | example |
+| 7 | A run's accounting reconciles: offered = served + failed + queued | `SimulationEntity.reconciles`; `LifecyclePersistenceTest` | example |
+| 8 | An evaluation that arrives before the simulation summary cannot store a score computed from nothing | `ProblemProgressService.record` (defers) | **open** -- no test delivers the events out of order |
+| 9 | A stored session is a Bearer token and nothing else | `defects.test.mjs` | example |
+| 10 | A 401 clears the stored session only if it still holds the credential the failed request used | `api.test.mjs` | example |
+| 11 | Reserved identities (Basic accounts, bootstrap admin) cannot be registered | `AuthServiceTest.reservedIdentitiesCannotBeClaimedByRegistration` | example |
+| 12 | Rubric weight sums cannot overflow | `ProblemScorer` uses `long` | **open** -- no property test |
+| 13 | A published problem cannot be rewritten by a stale draft save | `ProblemRepository.findByIdForUpdate` | **open** -- the lock has no concurrent test |
+| 14 | One submission is scored at most once | `problem_results` primary key; `ProblemProgressPersistenceTest` | example |
+
+The next strongest cases to prove are #8, #13 and #12: each is a silent-wrong-answer
+failure, and each can be tested without a browser.
