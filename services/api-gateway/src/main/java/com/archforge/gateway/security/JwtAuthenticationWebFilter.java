@@ -46,7 +46,7 @@ public class JwtAuthenticationWebFilter implements WebFilter {
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         String header = exchange.getRequest().getHeaders().getFirst("Authorization");
-        if (header == null || !header.startsWith(PREFIX)
+        if (header == null || !header.regionMatches(true, 0, PREFIX, 0, PREFIX.length())
                 || secret == null || secret.length() < JwtCodec.MIN_SECRET_LENGTH) {
             return chain.filter(exchange);
         }

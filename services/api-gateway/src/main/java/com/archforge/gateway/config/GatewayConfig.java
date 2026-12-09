@@ -13,7 +13,10 @@ public class GatewayConfig {
 
     @Bean
     public RouteLocator gatewayRoutes(RouteLocatorBuilder builder,
+                                      @org.springframework.beans.factory.annotation.Qualifier("redisRateLimiter")
                                       RedisRateLimiter rateLimiter,
+                                      @org.springframework.beans.factory.annotation.Qualifier("authRateLimiter")
+                                      RedisRateLimiter authRateLimiter,
                                       @org.springframework.beans.factory.annotation.Qualifier("userKeyResolver")
                                       KeyResolver userKeyResolver,
                                       @org.springframework.beans.factory.annotation.Qualifier("clientAddressKeyResolver")
@@ -31,7 +34,7 @@ public class GatewayConfig {
         addRoute(routes, "ai-evaluator", evaluator, "ai-evaluator", rateLimiter,
                 userKeyResolver, "/api/v1/evaluate/**");
         // Public session routes: no principal exists yet, so the budget is per address.
-        addRoute(routes, "auth", design, "design-service", rateLimiter,
+        addRoute(routes, "auth", design, "design-service", authRateLimiter,
                 clientAddressKeyResolver, "/api/v1/auth/**");
         addRoute(routes, "design-service", design, "design-service", rateLimiter,
                 userKeyResolver, "/api/v1/designs/**", "/api/v1/submissions/**",

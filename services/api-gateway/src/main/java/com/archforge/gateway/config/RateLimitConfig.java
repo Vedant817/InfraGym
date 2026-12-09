@@ -37,6 +37,7 @@ public class RateLimitConfig {
     }
 
     @Bean
+    @org.springframework.context.annotation.Primary
     public RedisRateLimiter redisRateLimiter(
             @Value("${gateway.rate-limit.requests-per-minute:60}") int requestsPerMinute,
             @Value("${gateway.rate-limit.burst-capacity:10}") int burstCapacity) {
@@ -47,6 +48,27 @@ public class RateLimitConfig {
         int tokenCapacity = Math.multiplyExact(burstCapacity, 60);
         Assert.isTrue(tokenCapacity >= requestsPerMinute,
                 "burst-capacity must hold at least one second of replenishment");
+        return new RedisRateLimiter(requestsPerMinute, tokenCapacity, 60);
+    }
+
+    /**
+     * The budget for the public sign-in routes.
+     *
+     * Separate and much larger than the per-user budget, because these requests have
+     * no user yet and, behind the frontend proxy, all arrive from one address. A
+     * shared bucket tight enough to stop guessing would lock out every browser; this
+     * one only blunts gross abuse, and {@code LoginThrottle} is what actually caps
+     * guesses per account.
+     */
+    @Bean
+    public RedisRateLimiter authRateLimiter(
+            @Value("${gateway.rate-limit.auth-requests-per-minute:300}") int requestsPerMinute,
+            @Value("${gateway.rate-limit.auth-burst-capacity:60}") int burstCapacity) {
+        Assert.isTrue(requestsPerMinute > 0, "auth requests-per-minute must be positive");
+        Assert.isTrue(burstCapacity > 0, "auth burst-capacity must be positive");
+        int tokenCapacity = Math.multiplyExact(burstCapacity, 60);
+        Assert.isTrue(tokenCapacity >= requestsPerMinute,
+                "auth burst-capacity must hold at least one second of replenishment");
         return new RedisRateLimiter(requestsPerMinute, tokenCapacity, 60);
     }
 }

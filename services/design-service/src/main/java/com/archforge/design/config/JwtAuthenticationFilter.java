@@ -46,7 +46,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
         String header = request.getHeader("Authorization");
-        if (header != null && header.startsWith(PREFIX)
+        if (header != null && header.regionMatches(true, 0, PREFIX, 0, PREFIX.length())
                 && secret != null && secret.length() >= JwtCodec.MIN_SECRET_LENGTH
                 && SecurityContextHolder.getContext().getAuthentication() == null) {
             String token = header.substring(PREFIX.length()).trim();

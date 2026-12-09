@@ -45,7 +45,7 @@ class GatewaySecurityTest {
     @Autowired CaptureFilter capture;
     // Spy creation still constructs the REAL limiter with the shipped defaults.
     // Only Redis I/O is replaced; these HTTP tests need no external service.
-    @MockitoSpyBean RedisRateLimiter limiter;
+    @MockitoSpyBean(name = "redisRateLimiter") RedisRateLimiter limiter;
     private WebTestClient client;
 
     @BeforeEach
@@ -79,6 +79,10 @@ class GatewaySecurityTest {
                 .header("Authorization", "Bearer " + token)
                 .exchange().expectStatus().isOk();
         verify(limiter).isAllowed("design-service", "token-user");
+        // RFC 9110: the scheme name is case-insensitive.
+        client.get().uri("/api/v1/designs/header-check")
+                .header("Authorization", "bearer " + token)
+                .exchange().expectStatus().isOk();
     }
 
     @Test

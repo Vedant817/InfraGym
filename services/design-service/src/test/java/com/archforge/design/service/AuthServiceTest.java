@@ -6,6 +6,7 @@ import com.archforge.design.repository.UserRepository;
 import com.archforge.design.web.AuthDtos;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.server.ResponseStatusException;
@@ -16,12 +17,16 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * What registration and sign-in must never do: store the password, reveal which half of
- * a credential was wrong, or issue a token the gateway would not verify.
+ * What registration and sign-in must never do: store the password, mint a reviewer
+ * from a public registration, let a registrant inherit a service account's identity,
+ * reveal which half of a credential was wrong, or let an attacker lock an owner out.
  */
 class AuthServiceTest {
 
@@ -29,6 +34,7 @@ class AuthServiceTest {
 
     private UserRepository users;
     private PasswordEncoder encoder;
+    private LoginThrottle throttle;
     private AuthService auth;
 
     @BeforeEach
@@ -36,7 +42,10 @@ class AuthServiceTest {
         users = mock(UserRepository.class);
         // Real BCrypt at the cheapest legal strength: the tests check the hash, not its cost.
         encoder = new BCryptPasswordEncoder(4);
-        auth = new AuthService(users, encoder, SECRET, Duration.ofHours(12), "reviewer");
+        throttle = mock(LoginThrottle.class);
+        when(throttle.isLocked(anyString())).thenReturn(false);
+        auth = new AuthService(users, encoder, throttle, SECRET, Duration.ofHours(12),
+                "reviewer", "root", "designer", "operator");
         when(users.saveAndFlush(any(UserEntity.class))).thenAnswer(call -> call.getArgument(0));
         when(users.save(any(UserEntity.class))).thenAnswer(call -> call.getArgument(0));
     }
@@ -63,7 +72,7 @@ class AuthServiceTest {
         auth.register(new AuthDtos.RegisterRequest("solver", password, null));
 
         var captor = org.mockito.ArgumentCaptor.forClass(UserEntity.class);
-        org.mockito.Mockito.verify(users).saveAndFlush(captor.capture());
+        verify(users).saveAndFlush(captor.capture());
         assertThat(captor.getValue().getPasswordHash()).doesNotContain(password);
         assertThat(encoder.matches(password, captor.getValue().getPasswordHash())).isTrue();
     }
@@ -76,6 +85,19 @@ class AuthServiceTest {
                 new AuthDtos.RegisterRequest("SoLvEr", "a-long-enough-password", null)))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("taken");
+    }
+
+    @Test
+    void reservedIdentitiesCannotBeClaimedByRegistration() {
+        for (String reserved : new String[]{"reviewer", "root", "designer", "operator", "REVIEWER"}) {
+            assertThatThrownBy(() -> auth.register(
+                    new AuthDtos.RegisterRequest(reserved, "a-long-enough-password", null)))
+                    .as(reserved)
+                    .isInstanceOf(ResponseStatusException.class)
+                    .extracting(error -> ((ResponseStatusException) error).getStatusCode())
+                    .isEqualTo(HttpStatus.CONFLICT);
+        }
+        verify(users, never()).saveAndFlush(any(UserEntity.class));
     }
 
     @Test
@@ -95,29 +117,57 @@ class AuthServiceTest {
         UserEntity existing = UserEntity.create("solver", null, encoder.encode("right-password"), "USER");
         when(users.findByUsernameKey("solver")).thenReturn(Optional.of(existing));
 
-        assertThatThrownBy(() -> auth.login(new AuthDtos.LoginRequest("ghost", "whatever-password")))
-                .isInstanceOf(ResponseStatusException.class)
-                .hasMessageContaining("Invalid username or password");
-        assertThatThrownBy(() -> auth.login(new AuthDtos.LoginRequest("solver", "wrong-password")))
-                .isInstanceOf(ResponseStatusException.class)
-                .hasMessageContaining("Invalid username or password");
+        for (AuthDtos.LoginRequest request : new AuthDtos.LoginRequest[]{
+                new AuthDtos.LoginRequest("ghost", "whatever-password"),
+                new AuthDtos.LoginRequest("solver", "wrong-password")}) {
+            assertThatThrownBy(() -> auth.login(request))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .hasMessageContaining("Invalid username or password");
+        }
+        verify(throttle, org.mockito.Mockito.times(2)).recordFailure(anyString());
     }
 
     @Test
-    void aCorrectLoginRecordsTheLoginAndIssuesTheRole() {
-        UserEntity existing = UserEntity.create("Reviewer", "Reviewer", encoder.encode("right-password"), "USER");
-        when(users.findByUsernameKey("reviewer")).thenReturn(Optional.of(existing));
+    void aCorrectLoginRecordsTheLoginClearsFailuresAndKeepsTheStoredRole() {
+        UserEntity reviewer = UserEntity.create("Reviewer", "Reviewer",
+                encoder.encode("right-password"), UserEntity.ROLE_ADMIN);
+        when(users.findByUsernameKey("reviewer")).thenReturn(Optional.of(reviewer));
 
         AuthDtos.SessionResponse session = auth.login(
                 new AuthDtos.LoginRequest("Reviewer", "right-password"));
 
-        assertThat(existing.getLastLoginAt()).isNotNull();
+        assertThat(reviewer.getLastLoginAt()).isNotNull();
+        verify(throttle).recordSuccess("reviewer");
         assertThat(JwtCodec.verify(session.token(), SECRET).role()).isEqualTo("ADMIN");
     }
 
     @Test
+    void aLockedAccountWithTheRightPasswordStillSignsIn() {
+        UserEntity existing = UserEntity.create("solver", null, encoder.encode("right-password"), "USER");
+        when(users.findByUsernameKey("solver")).thenReturn(Optional.of(existing));
+        when(throttle.isLocked("solver")).thenReturn(true);
+
+        assertThat(auth.login(new AuthDtos.LoginRequest("solver", "right-password")).token())
+                .isNotBlank();
+        verify(throttle).recordSuccess("solver");
+    }
+
+    @Test
+    void aLockedAccountWithAWrongPasswordGets429() {
+        UserEntity existing = UserEntity.create("solver", null, encoder.encode("right-password"), "USER");
+        when(users.findByUsernameKey("solver")).thenReturn(Optional.of(existing));
+        when(throttle.isLocked("solver")).thenReturn(true);
+
+        assertThatThrownBy(() -> auth.login(new AuthDtos.LoginRequest("solver", "wrong-password")))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(error -> ((ResponseStatusException) error).getStatusCode())
+                .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    @Test
     void aMissingSecretRefusesRatherThanIssuingAForgedToken() {
-        AuthService unconfigured = new AuthService(users, encoder, "", Duration.ofHours(1), "");
+        AuthService unconfigured = new AuthService(users, encoder, throttle, "",
+                Duration.ofHours(1), "", "", "", "");
 
         assertThatThrownBy(() -> unconfigured.register(
                 new AuthDtos.RegisterRequest("solver", "a-long-enough-password", null)))

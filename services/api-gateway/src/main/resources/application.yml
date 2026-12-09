@@ -41,6 +41,11 @@ gateway:
     requests-per-minute: ${GATEWAY_REQUESTS_PER_MINUTE:60}
     # Requests, not tokens.
     burst-capacity: ${GATEWAY_BURST_CAPACITY:10}
+    # The public sign-in routes are shared by every browser behind the frontend
+    # proxy, so their budget is separate and much larger; per-account guessing is
+    # capped by the design service's LoginThrottle.
+    auth-requests-per-minute: ${GATEWAY_AUTH_REQUESTS_PER_MINUTE:300}
+    auth-burst-capacity: ${GATEWAY_AUTH_BURST_CAPACITY:60}
   cors:
     allowed-origins: ${GATEWAY_ALLOWED_ORIGINS:http://localhost:3000}
 

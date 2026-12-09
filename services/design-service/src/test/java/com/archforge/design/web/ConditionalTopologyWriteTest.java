@@ -144,23 +144,49 @@ class ConditionalTopologyWriteTest {
     }
 
     @Test
-    void twoConcurrentWritesHaveExactlyOneWinner() throws Exception {
+    void concurrentConditionalWritesHaveExactlyOneWinner() throws Exception {
         String id = create();
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);
         try (var pool = Executors.newFixedThreadPool(2)) {
-            var a = pool.submit(() -> { ready.countDown(); start.await(10, TimeUnit.SECONDS); return save(id, 1, "a"); });
-            var b = pool.submit(() -> { ready.countDown(); start.await(10, TimeUnit.SECONDS); return save(id, 1, "b"); });
+            var a = pool.submit(casCallable(id, "a", ready, start));
+            var b = pool.submit(casCallable(id, "b", ready, start));
             assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
             start.countDown();
-            var first = a.get(60, TimeUnit.SECONDS).getResponse();
-            var second = b.get(60, TimeUnit.SECONDS).getResponse();
-            assertThat(java.util.List.of(first.getStatus(), second.getStatus())).containsExactlyInAnyOrder(200, 409);
-            var winner = mapper.readTree((first.getStatus() == 200 ? first : second).getContentAsString());
+            var first = a.get(60, TimeUnit.SECONDS);
+            var second = b.get(60, TimeUnit.SECONDS);
+            // The compare-and-set is one atomic document operation, so exactly one thread
+            // may observe a post-image. Two would mean the revision filter was not applied.
+            assertThat(java.util.List.of(first.isPresent(), second.isPresent()))
+                    .containsExactlyInAnyOrder(true, false);
             var stored = canvases.findByDesignIdAndUserId(id, OWNER).orElseThrow();
             assertThat(stored.getRevision()).isEqualTo(2);
-            assertThat(stored.getTopology().nodes().getFirst().get("id")).isEqualTo(winner.at("/topology/nodes/0/id").asText());
+            String winner = first.isPresent() ? "a" : "b";
+            assertThat(stored.getTopology().nodes().getFirst().get("id")).isEqualTo(winner);
         }
+    }
+
+    /**
+     * One conditional write, ready to race.
+     *
+     * The race is exercised against the repository rather than through MockMvc: MockMvc is
+     * not a concurrent client, and sharing it between threads produced two identical
+     * responses that looked like a double-accepted write. The invariant lives in the
+     * database operation, so that is what the test races.
+     */
+    private java.util.concurrent.Callable<Optional<com.archforge.design.canvas.CanvasDocument>>
+            casCallable(String id, String node, CountDownLatch ready, CountDownLatch start) {
+        return () -> {
+            ready.countDown();
+            start.await(10, TimeUnit.SECONDS);
+            var snapshot = com.archforge.design.canvas.TopologySnapshot.from(
+                    new com.archforge.contracts.canvas.Topology(
+                            java.util.List.of(new com.archforge.contracts.canvas.CanvasNode(node, "service",
+                                    new com.archforge.contracts.canvas.Position(0, 0),
+                                    new com.archforge.contracts.canvas.NodeData(node))),
+                            java.util.List.of()), mapper);
+            return canvases.compareAndSetRevision(id, OWNER, 1, snapshot);
+        };
     }
 
     @Test

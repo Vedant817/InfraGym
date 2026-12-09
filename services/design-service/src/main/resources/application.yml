@@ -70,6 +70,10 @@ springdoc:
     path: /api-docs
 
 archforge:
+  http:
+    # Bounds an API request body before it is parsed. 8 MB is comfortably above a
+    # maximum-size topology (500 nodes x 4 KB of parameters, plus edges).
+    max-request-bytes: ${ARCHFORGE_MAX_REQUEST_BYTES:8388608}
   kafka:
     topics:
       design-submissions: ${TOPIC_DESIGN_SUBMISSIONS:design.submissions}
@@ -86,8 +90,12 @@ archforge:
     # than issuing a token anyone could forge.
     secret: ${ARCHFORGE_AUTH_SECRET:}
     token-ttl: ${ARCHFORGE_AUTH_TOKEN_TTL:12h}
-    # Comma-separated usernames that receive the ADMIN role in their token.
-    admin-users: ${ARCHFORGE_AUTH_ADMIN_USERS:}
+    # Names public registration may not claim. The configured Basic usernames and
+    # the bootstrap administrator are always reserved in addition to this list.
+    reserved-users: ${ARCHFORGE_AUTH_RESERVED_USERS:}
+    # The one trusted way to create a reviewer account. Set both or neither.
+    bootstrap-admin-user: ${ARCHFORGE_AUTH_BOOTSTRAP_ADMIN_USER:}
+    bootstrap-admin-password: ${ARCHFORGE_AUTH_BOOTSTRAP_ADMIN_PASSWORD:}
   security:
     # No working defaults. If these are absent the service refuses to start rather than
     # falling back to something guessable -- this service holds every user's designs and

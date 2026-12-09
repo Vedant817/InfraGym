@@ -23,17 +23,21 @@ import java.util.regex.Pattern;
 /**
  * Registration and sign-in.
  *
- * <p>Three properties matter more than the code:
+ * <p>Four properties matter more than the code:
  *
  * <ul>
+ *   <li>Public registration can never mint an administrator. The role comes from the
+ *       stored account, and the only trusted path that stores ADMIN is the
+ *       environment-driven bootstrap -- a username listed as an administrator is
+ *       <em>reserved</em>, so nobody can claim it by registering it.</li>
+ *   <li>No identity can be shared between Basic service accounts and registered
+ *       users: the configured Basic usernames are reserved too, or a registrant
+ *       could inherit the ownership identity of a service account.</li>
  *   <li>No user enumeration. A wrong password and an unknown username produce the
- *       same 401 with the same message, and an unknown username still costs one
- *       BCrypt comparison so the two do not differ by timing either.</li>
+ *       same 401, and an unknown username still costs one BCrypt comparison.</li>
  *   <li>Passwords are BCrypt, never logged, never echoed, and required to be long
- *       rather than merely complicated.</li>
- *   <li>The token is the session. It carries the username and role so downstream
- *       services do not consult the user table on every request, and it expires
- *       because there is no revocation list.</li>
+ *       rather than merely complicated. The token is the session: signed, expiring,
+ *       and carrying the username and role so downstream services need no lookup.</li>
  * </ul>
  */
 @Service
@@ -56,22 +60,36 @@ public class AuthService {
 
     private final UserRepository users;
     private final PasswordEncoder passwordEncoder;
+    private final LoginThrottle throttle;
     private final String secret;
     private final Duration tokenTtl;
-    private final Set<String> adminUsers;
+    private final Set<String> reservedUsernames;
 
     public AuthService(UserRepository users, PasswordEncoder passwordEncoder,
+                       LoginThrottle throttle,
                        @Value("${archforge.auth.secret:}") String secret,
                        @Value("${archforge.auth.token-ttl:12h}") Duration tokenTtl,
-                       @Value("${archforge.auth.admin-users:}") String adminUsers) {
+                       @Value("${archforge.auth.reserved-users:}") String reservedUsers,
+                       @Value("${archforge.auth.bootstrap-admin-user:}") String bootstrapAdmin,
+                       @Value("${archforge.security.user:}") String basicUser,
+                       @Value("${archforge.security.admin-user:}") String basicAdmin) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
+        this.throttle = throttle;
         this.secret = secret;
         this.tokenTtl = tokenTtl;
-        this.adminUsers = new LinkedHashSet<>(Arrays.stream(adminUsers.split(","))
-                .map(value -> value.trim().toLowerCase(Locale.ROOT))
-                .filter(value -> !value.isEmpty())
-                .toList());
+        this.reservedUsernames = new LinkedHashSet<>();
+        for (String source : Arrays.asList(reservedUsers, bootstrapAdmin, basicUser, basicAdmin)) {
+            if (source == null) {
+                continue;
+            }
+            for (String name : source.split(",")) {
+                String key = UserEntity.key(name);
+                if (!key.isEmpty()) {
+                    reservedUsernames.add(key);
+                }
+            }
+        }
     }
 
     @Transactional
@@ -91,11 +109,18 @@ public class AuthService {
         if (displayName != null && displayName.length() > 128) {
             throw badRequest("Display name is at most 128 characters");
         }
-        if (users.existsByUsernameKey(UserEntity.key(username))) {
+        String key = UserEntity.key(username);
+        if (reservedUsernames.contains(key)) {
+            // Same answer as taken, and deliberately so: saying "that is the administrator"
+            // would confirm which name to attack.
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "That username is taken");
+        }
+        if (users.existsByUsernameKey(key)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "That username is taken");
         }
         UserEntity user;
         try {
+            // Always USER. Reviewer access is provisioned, never claimed.
             user = users.saveAndFlush(UserEntity.create(username, displayName,
                     passwordEncoder.encode(password), UserEntity.ROLE_USER));
         } catch (DataIntegrityViolationException e) {
@@ -111,16 +136,21 @@ public class AuthService {
         requireConfigured();
         String username = request == null || request.username() == null ? "" : request.username().trim();
         String password = request == null || request.password() == null ? "" : request.password();
-        UserEntity user = users.findByUsernameKey(UserEntity.key(username)).orElse(null);
+        String key = UserEntity.key(username);
+        boolean locked = throttle.isLocked(key);
+        UserEntity user = users.findByUsernameKey(key).orElse(null);
         if (user == null) {
             passwordEncoder.matches(password, DUMMY_HASH);
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
-                    "Invalid username or password");
+            throttle.recordFailure(key);
+            throw locked ? tooMany() : unauthorized();
         }
         if (!passwordEncoder.matches(password, user.getPasswordHash())) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
-                    "Invalid username or password");
+            throttle.recordFailure(key);
+            throw locked ? tooMany() : unauthorized();
         }
+        // A correct password is always accepted and clears the count: a lockout an
+        // attacker can trigger must not be able to shut the owner out.
+        throttle.recordSuccess(key);
         user.recordLogin();
         users.save(user);
         return session(user);
@@ -129,12 +159,10 @@ public class AuthService {
     private AuthDtos.SessionResponse session(UserEntity user) {
         Instant now = Instant.now();
         Instant expiresAt = now.plus(tokenTtl);
-        String role = adminUsers.contains(user.getUsernameKey())
-                ? UserEntity.ROLE_ADMIN : user.getRole();
-        String token = JwtCodec.issue(new JwtCodec.Claims(user.getUsername(), role,
+        String token = JwtCodec.issue(new JwtCodec.Claims(user.getUsername(), user.getRole(),
                 user.getDisplayName(), now, expiresAt), secret);
         return new AuthDtos.SessionResponse(token, "Bearer", expiresAt,
-                new AuthDtos.UserView(user.getUsername(), user.getDisplayName(), role));
+                new AuthDtos.UserView(user.getUsername(), user.getDisplayName(), user.getRole()));
     }
 
     /** Reads a caller's own account from their authenticated name. */
@@ -157,5 +185,14 @@ public class AuthService {
 
     private static ResponseStatusException badRequest(String reason) {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, reason);
+    }
+
+    private static ResponseStatusException unauthorized() {
+        return new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid username or password");
+    }
+
+    private static ResponseStatusException tooMany() {
+        return new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                "Too many failed sign-in attempts for this account. Try again later.");
     }
 }

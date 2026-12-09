@@ -69,11 +69,21 @@ public class ProblemService {
 
     // ------------------------------------------------------------------ authoring
 
+    /** Field limits for a proposal. A statement is documentation; a megabyte of it is abuse. */
+    static final int MAX_TITLE = 200;
+    static final int MAX_SUMMARY = 500;
+    static final int MAX_STATEMENT = 50_000;
+    static final int MAX_TAGS = 20;
+    static final int MAX_TAG_LENGTH = 40;
+    static final int MAX_RUBRIC_CRITERIA = 50;
+    static final int MAX_STARTER_TOPOLOGY_BYTES = 256 * 1024;
+
     @Transactional
     public ProblemEntity create(ProblemDtos.ProposalRequest request, String authorId) {
         if (request == null) {
             throw badRequest("A problem proposal is required");
         }
+        validateProposal(request);
         String slug = uniqueSlug(slugCandidate(request));
         ProblemEntity problem = ProblemEntity.proposal(slug, request.title(), request.summary(),
                 request.statement(), parseDifficulty(request.difficulty()),
@@ -89,6 +99,7 @@ public class ProblemService {
                                 String userId, boolean admin) {
         ProblemEntity problem = problems.findByIdForUpdate(id).orElseThrow(ProblemService::notFound);
         requireAuthorOrAdmin(problem, userId, admin);
+        validateProposal(request);
         String slug = request.slug() == null || request.slug().isBlank()
                 ? problem.getSlug()
                 : uniqueSlug(slugCandidate(request), problem.getId());
@@ -330,8 +341,53 @@ public class ProblemService {
         throw notFound();
     }
 
-    private void validateForReview(ProblemEntity problem) {
-        if (problem.getRubric() == null) {
+    /**
+     * Bounds a proposal before it is stored.
+     *
+     * Every field is user data and every one of them is rendered back to other users,
+     * so none is allowed to be unbounded: one 50 MB statement would fill a page, a
+     * leaderboard query, and the row every reader loads.
+     */
+    private void validateProposal(ProblemDtos.ProposalRequest request) {
+        if (request == null) {
+            throw badRequest("A problem proposal is required");
+        }
+        if (request.title() == null || request.title().isBlank()) {
+            throw badRequest("A problem needs a title");
+        }
+        if (request.title().trim().length() > MAX_TITLE) {
+            throw badRequest("Title is at most " + MAX_TITLE + " characters");
+        }
+        if (request.summary() != null && request.summary().length() > MAX_SUMMARY) {
+            throw badRequest("Summary is at most " + MAX_SUMMARY + " characters");
+        }
+        if (request.statement() == null || request.statement().isBlank()) {
+            throw badRequest("A problem needs a statement");
+        }
+        if (request.statement().length() > MAX_STATEMENT) {
+            throw badRequest("Statement is at most " + MAX_STATEMENT + " characters");
+        }
+        if (request.tags() != null) {
+            if (request.tags().size() > MAX_TAGS) {
+                throw badRequest("At most " + MAX_TAGS + " tags");
+            }
+            for (String tag : request.tags()) {
+                if (tag != null && tag.length() > MAX_TAG_LENGTH) {
+                    throw badRequest("A tag is at most " + MAX_TAG_LENGTH + " characters");
+                }
+            }
+        }
+        if (request.rubric() != null && request.rubric().size() > MAX_RUBRIC_CRITERIA) {
+            throw badRequest("At most " + MAX_RUBRIC_CRITERIA + " rubric criteria");
+        }
+        String starter = writeNullable(request.starterTopology());
+        if (starter != null && starter.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                > MAX_STARTER_TOPOLOGY_BYTES) {
+            throw badRequest("Starter topology is at most " + (MAX_STARTER_TOPOLOGY_BYTES / 1024) + " KB");
+        }
+    }
+
+    private void validateForReview(ProblemEntity problem) {        if (problem.getRubric() == null) {
             throw badRequest("A problem needs a rubric before it can be reviewed");
         }
         List<RubricCriterion> criteria = RubricCriterion.parseList(problem.getRubric(), objectMapper);

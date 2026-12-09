@@ -30,6 +30,8 @@ class RateLimitConfigTest {
         assertThatThrownBy(() -> config.redisRateLimiter(60, 0)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> config.redisRateLimiter(601, 10)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> config.redisRateLimiter(60, Integer.MAX_VALUE)).isInstanceOf(ArithmeticException.class);
+        assertThatThrownBy(() -> config.authRateLimiter(0, 10)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> config.authRateLimiter(300, 0)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
