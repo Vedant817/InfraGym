@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useState, useSyncExternalStore,
 import { api } from "@/lib/api";
 import { message } from "@/lib/format";
 import {
-  notifySessionChanged, parseSession, readRaw, serverSessionSnapshot,
+  endSession, notifySessionChanged, parseSession, readRaw, serverSessionSnapshot,
   subscribeSession, writeRaw, type StoredSession,
 } from "@/lib/session-store";
 
@@ -34,7 +34,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     notifySessionChanged();
   }, []);
 
-  const signOut = useCallback(() => persist(null), [persist]);
+  const signOut = useCallback(() => {
+    persist(null);
+    endSession();
+  }, [persist]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

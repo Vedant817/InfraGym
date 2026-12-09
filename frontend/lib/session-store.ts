@@ -82,6 +82,18 @@ export function notifySessionChanged(): void {
   for (const listener of listeners) listener();
 }
 
+/**
+ * Drops the stored session.
+ *
+ * Called on sign-out and on a 401 for a request that carried a Bearer token: an
+ * expired token is otherwise a dead end, where every page keeps failing while the
+ * UI still claims to be signed in. The provider re-renders from the same store.
+ */
+export function endSession(): void {
+  writeRaw("");
+  notifySessionChanged();
+}
+
 export function subscribeSession(listener: () => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };

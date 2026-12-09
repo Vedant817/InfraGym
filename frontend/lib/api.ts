@@ -1,4 +1,5 @@
 import type { AuthSession, AuthUser, CatalogStats, CreateDesignRequest, DesignDetail, DesignSummary, Evaluation, GlobalLeaderboardRow, LatencyWindow, LeaderboardRow, Measurements, ProblemDetail, ProblemProposalRequest, ProblemSummary, SaveTopologyRequest, ScenarioOption, Submission, SubmissionDetail, SubmitRequest } from "./contracts";
+import { endSession } from "./session-store.ts";
 
 export class ApiError extends Error {
   public status: number;
@@ -26,6 +27,11 @@ export async function request<T>(authorization: string | null, path: string, opt
     },
   });
   if (!response.ok) {
+    // An expired session must not leave the UI claiming to be signed in while every
+    // request fails. Clearing it sends the provider back to the sign-in form.
+    if (response.status === 401 && authorization?.startsWith("Bearer ")) {
+      endSession();
+    }
     let detail = "";
     let storedRevision: number | undefined;
     let reloadRequired = false;

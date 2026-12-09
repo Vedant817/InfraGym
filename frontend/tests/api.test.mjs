@@ -75,3 +75,26 @@ test("authentication, unavailable ownership, conflicts, and outages stay errors"
     await assert.rejects(api.designs("Basic test"), /500/);
   } finally { globalThis.fetch = original; }
 });
+
+test("a 401 on a bearer request clears the stored session", async () => {
+  const memory = new Map();
+  globalThis.window = {
+    sessionStorage: {
+      getItem: (key) => memory.get(key) ?? null,
+      setItem: (key, value) => memory.set(key, value),
+      removeItem: (key) => memory.delete(key),
+    },
+  };
+  const { readRaw, writeRaw } = await import("../lib/session-store.ts");
+  writeRaw(JSON.stringify({ authorization: "Bearer x.y.z", username: "qa" }));
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ message: "expired" }, { status: 401 });
+  try {
+    await assert.rejects(api.designs("Bearer x.y.z"));
+    // The provider re-renders from this store, so the UI returns to sign-in.
+    assert.equal(readRaw(), "");
+  } finally {
+    globalThis.fetch = original;
+    delete globalThis.window;
+  }
+});
