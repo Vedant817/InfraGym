@@ -99,3 +99,22 @@ hold the user's request for the whole run, about **90× longer** to first byte.
   worse in that run (catalog 670 ms -> 1.15 s, overall 426 ms -> 729 ms). On a
   single 1.85 GiB Docker VM the limit is CPU, not database connections, so the
   change was reverted rather than kept without evidence.
+
+## Where the 250-VU latency actually goes
+
+Profiled from the design service's own actuator metrics right after the
+250-VU run:
+
+| Metric | Value | Reading |
+| --- | --- | --- |
+| `http.server.requests` | 9457 requests, 441.9 s total, max 2.13 s | ~47 ms average inside the service |
+| `hikaricp.connections.pending` | 0 | the database pool was never the bottleneck |
+| `hikaricp.connections.active` | 0 (idle snapshot) | no connection starvation |
+| `jvm.gc.pause` | 16 pauses, 1.77 s total, max 293 ms | some GC, not dominant |
+
+The client-observed p95 was ~1 s while the service itself averaged ~47 ms,
+so the remaining latency is queueing and CPU contention in the shared
+Docker VM (twelve containers on 1.85 GiB), not the design service's database
+path. That is also why widening the Hikari pool made the p95 worse rather
+than better, and why it was reverted. A larger machine, or spreading the
+services across hosts, is the lever that remains; it is not a code change.
