@@ -15,6 +15,7 @@ import com.archforge.design.repository.ProblemRepository;
 import com.archforge.design.repository.ProblemResultRepository;
 import com.archforge.design.repository.SimulationRepository;
 import com.archforge.design.repository.SubmissionRepository;
+import com.archforge.design.service.ProblemService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -43,7 +44,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DataJpaTest(properties = {"spring.jpa.hibernate.ddl-auto=validate", "spring.jpa.show-sql=false"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({ProblemProgressService.class, ProblemScorer.class,
-        NodeMetricRepository.class, EvaluationRepository.class,
+        NodeMetricRepository.class, EvaluationRepository.class, ProblemService.class,
         ProblemProgressPersistenceTest.Beans.class})
 class ProblemProgressPersistenceTest {
 
@@ -71,6 +72,7 @@ class ProblemProgressPersistenceTest {
     @Autowired ProblemResultRepository results;
     @Autowired LeaderboardEntryRepository leaderboard;
     @Autowired ProblemProgressService progress;
+    @Autowired ProblemService problemService;
     @Autowired ObjectMapper mapper;
 
     @DynamicPropertySource
@@ -220,6 +222,32 @@ class ProblemProgressPersistenceTest {
         assertThat(ranking.get(0).getTotalScore()).isEqualTo(200);
         assertThat(ranking.get(0).getSolved()).isEqualTo(2);
         assertThat(ranking.get(1).getSolved()).isEqualTo(0);
+    }
+
+    @Test
+    void aProfileShowsBestScoresAttemptsAndRecentRuns() {
+        ProblemEntity problem = publishedProblem();
+        progress.record(submission(problem.getId(), "solver", 50));
+        progress.record(submission(problem.getId(), "solver", 500));
+
+        var profile = problemService.profile("solver");
+
+        assertThat(profile.username()).isEqualTo("solver");
+        assertThat(profile.solved()).isEqualTo(1);
+        assertThat(profile.attempted()).isEqualTo(1);
+        // The worse second run did not replace the best.
+        assertThat(profile.best()).hasSize(1);
+        assertThat(profile.best().get(0).bestScore()).isEqualTo(100);
+        assertThat(profile.best().get(0).attempts()).isEqualTo(2);
+        assertThat(profile.best().get(0).slug()).isEqualTo(problem.getSlug());
+        assertThat(profile.best().get(0).title()).isEqualTo("Race");
+        assertThat(profile.recentRuns()).hasSize(2);
+        assertThat(profile.runs()).isEqualTo(2);
+
+        var nobody = problemService.profile("ghost");
+        assertThat(nobody.best()).isEmpty();
+        assertThat(nobody.recentRuns()).isEmpty();
+        assertThat(nobody.solved()).isZero();
     }
 
     @Test

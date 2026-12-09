@@ -1,4 +1,4 @@
-import type { AuthSession, AuthUser, CatalogStats, CreateDesignRequest, DesignDetail, DesignSummary, Evaluation, GlobalLeaderboardRow, LatencyWindow, LeaderboardRow, Measurements, ProblemDetail, ProblemProposalRequest, ProblemSummary, SaveTopologyRequest, ScenarioOption, Submission, SubmissionDetail, SubmitRequest } from "./contracts";
+import type { AuthSession, AuthUser, CatalogStats, CreateDesignRequest, DesignDetail, DesignSummary, Evaluation, GlobalLeaderboardRow, LatencyWindow, LeaderboardRow, Measurements, ProblemDetail, ProblemProposalRequest, ProblemSummary, Profile, SaveTopologyRequest, ScenarioOption, Submission, SubmissionDetail, SubmitRequest } from "./contracts";
 import { endSession } from "./session-store.ts";
 
 export class ApiError extends Error {
@@ -106,4 +106,5 @@ export const api = {
   archiveProblem: (auth: string, problemId: string) => request<ProblemDetail>(auth, `/problems/${id(problemId)}/archive`, { method: "POST" }),
   problemLeaderboard: (auth: string, slugOrId: string, signal?: AbortSignal) => request<LeaderboardRow[]>(auth, `/problems/${id(slugOrId)}/leaderboard`, { signal }),
   globalLeaderboard: (auth: string, signal?: AbortSignal) => request<GlobalLeaderboardRow[]>(auth, "/leaderboard", { signal }),
+  profile: (auth: string, signal?: AbortSignal) => request<Profile>(auth, "/profile", { signal }),
 };

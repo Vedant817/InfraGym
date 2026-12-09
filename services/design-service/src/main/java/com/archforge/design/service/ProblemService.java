@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -274,11 +275,55 @@ public class ProblemService {
         return List.copyOf(rows);
     }
 
+    /**
+     * The signed-in user's profile: standing per problem and their recent scored runs.
+     *
+     * Assembled from the leaderboard fold and the result table in a fixed number of
+     * queries (one per list plus one problem lookup each), never one query per row.
+     */
+    @Transactional(readOnly = true)
+    public ProblemDtos.ProfileView profile(String userId) {
+        List<LeaderboardEntryEntity> entries =
+                leaderboard.findByUserIdOrderByBestScoreDesc(userId);
+        Map<UUID, ProblemEntity> byId = problems.findAllById(
+                        entries.stream().map(LeaderboardEntryEntity::getProblemId).toList())
+                .stream().collect(java.util.stream.Collectors.toMap(ProblemEntity::getId, p -> p));
+        List<ProblemDtos.ProfileBest> best = entries.stream()
+                .map(entry -> {
+                    ProblemEntity problem = byId.get(entry.getProblemId());
+                    return new ProblemDtos.ProfileBest(entry.getProblemId(),
+                            problem == null ? null : problem.getSlug(),
+                            problem == null ? null : problem.getTitle(),
+                            problem == null ? null : problem.getDifficulty().name(),
+                            entry.getBestScore(), entry.getAttempts(), entry.getFirstSolvedAt());
+                })
+                .toList();
+        long solved = entries.stream().filter(entry -> entry.getFirstSolvedAt() != null).count();
+        long totalScore = entries.stream().mapToLong(LeaderboardEntryEntity::getBestScore).sum();
+
+        List<ProblemResultEntity> recent =
+                results.findByUserIdOrderByCreatedAtDesc(userId, PageRequest.of(0, 10));
+        Map<UUID, ProblemEntity> recentProblems = problems.findAllById(
+                        recent.stream().map(ProblemResultEntity::getProblemId).distinct().toList())
+                .stream().collect(java.util.stream.Collectors.toMap(ProblemEntity::getId, p -> p));
+        List<ProblemDtos.ProfileRun> runs = recent.stream()
+                .map(result -> {
+                    ProblemEntity problem = recentProblems.get(result.getProblemId());
+                    return new ProblemDtos.ProfileRun(result.getSubmissionId(),
+                            result.getProblemId(),
+                            problem == null ? null : problem.getSlug(),
+                            problem == null ? null : problem.getTitle(),
+                            result.getTotalScore(), result.isPassed(), result.getCreatedAt());
+                })
+                .toList();
+        return new ProblemDtos.ProfileView(userId, solved, entries.size(), totalScore,
+                results.countByUserId(userId), best, runs);
+    }
+
     /** A scored run, owner-only. */
     @Transactional(readOnly = true)
     public Optional<ProblemDtos.ProblemResultView> resultForSubmission(UUID submissionId,
-                                                                      String userId) {
-        var submission = submissions.findByIdAndUserId(submissionId, userId).orElse(null);
+                                                                      String userId) {        var submission = submissions.findByIdAndUserId(submissionId, userId).orElse(null);
         if (submission == null) {
             return Optional.empty();
         }

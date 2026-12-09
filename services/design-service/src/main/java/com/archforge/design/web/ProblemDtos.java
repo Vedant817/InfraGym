@@ -117,4 +117,37 @@ public final class ProblemDtos {
     /** Aggregate counts for the catalog header. */
     public record CatalogStats(long published, long inReview, long draft) {
     }
+
+    /** A user's standing on one problem. */
+    public record ProfileBest(
+            UUID problemId,
+            String slug,
+            String title,
+            String difficulty,
+            int bestScore,
+            int attempts,
+            Instant firstSolvedAt) {
+    }
+
+    /** One scored run in a user's history. */
+    public record ProfileRun(
+            UUID submissionId,
+            UUID problemId,
+            String slug,
+            String title,
+            int totalScore,
+            boolean passed,
+            Instant createdAt) {
+    }
+
+    /** Everything a profile page shows about the signed-in user. */
+    public record ProfileView(
+            String username,
+            long solved,
+            long attempted,
+            long totalScore,
+            long runs,
+            java.util.List<ProfileBest> best,
+            java.util.List<ProfileRun> recentRuns) {
+    }
 }

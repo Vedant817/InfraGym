@@ -109,6 +109,12 @@ public class ProblemController {
         return problems.globalLeaderboard(limit);
     }
 
+    /** The caller's own profile. There is deliberately no route to someone else's. */
+    @GetMapping("/profile")
+    public ProblemDtos.ProfileView profile(Authentication authentication) {
+        return problems.profile(authentication.getName());
+    }
+
     private static boolean isAdmin(Authentication authentication) {
         if (authentication == null || authentication.getAuthorities() == null) {
             return false;

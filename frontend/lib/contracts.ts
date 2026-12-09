@@ -278,6 +278,39 @@ export interface CatalogStats { published: number; inReview: number; draft: numb
 /** The signed-in account, as the design service reports it. */
 export interface AuthUser { username: string; displayName: string | null; role: string }
 
+/** A user's standing on one problem. */
+export interface ProfileBest {
+  problemId: string;
+  slug: string | null;
+  title: string | null;
+  difficulty: string | null;
+  bestScore: number;
+  attempts: number;
+  firstSolvedAt: string | null;
+}
+
+/** One scored run in a user's history. */
+export interface ProfileRun {
+  submissionId: string;
+  problemId: string;
+  slug: string | null;
+  title: string | null;
+  totalScore: number;
+  passed: boolean;
+  createdAt: string;
+}
+
+/** Everything the profile page shows about the signed-in user. */
+export interface Profile {
+  username: string;
+  solved: number;
+  attempted: number;
+  totalScore: number;
+  runs: number;
+  best: ProfileBest[];
+  recentRuns: ProfileRun[];
+}
+
 /** A token session. `token` is sent as `Authorization: Bearer <token>`. */
 export interface AuthSession { token: string; tokenType: string; expiresAt: string; user: AuthUser }
 

@@ -15,7 +15,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <body>
         <a className="skip-link" href="#main">Skip to workspace</a>
-        <header className="app-header"><Link className="brand" href="/">ArchForge<span>System design lab</span></Link><nav aria-label="Main navigation"><Link href="/">Designs</Link><Link href="/problems">Problems</Link><Link href="/leaderboard">Leaderboard</Link><Link href="/submissions">Runs</Link></nav></header>
+        <header className="app-header"><Link className="brand" href="/">ArchForge<span>System design lab</span></Link><nav aria-label="Main navigation"><Link href="/">Designs</Link><Link href="/problems">Problems</Link><Link href="/leaderboard">Leaderboard</Link><Link href="/profile">Profile</Link><Link href="/submissions">Runs</Link></nav></header>
         <main id="main"><SessionProvider>{children}</SessionProvider></main>
       </body>
     </html>
