@@ -98,3 +98,25 @@ test("a 401 on a bearer request clears the stored session", async () => {
     delete globalThis.window;
   }
 });
+
+test("a stale 401 does not clear a newer session", async () => {
+  const memory = new Map();
+  globalThis.window = {
+    sessionStorage: {
+      getItem: (key) => memory.get(key) ?? null,
+      setItem: (key, value) => memory.set(key, value),
+      removeItem: (key) => memory.delete(key),
+    },
+  };
+  const { endSession, readRaw, writeRaw } = await import("../lib/session-store.ts");
+  const oldSession = JSON.stringify({ authorization: "Bearer old", username: "qa" });
+  writeRaw(oldSession);
+  try {
+    endSession("Bearer newer");
+    assert.equal(readRaw(), oldSession);
+    endSession("Bearer old");
+    assert.equal(readRaw(), "");
+  } finally {
+    delete globalThis.window;
+  }
+});

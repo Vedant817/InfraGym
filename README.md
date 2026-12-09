@@ -1091,9 +1091,7 @@ Then explain why it works or fails.
 
 ## 📜 License
 
-This project is currently intended as a learning and experimental system-design platform.
-
-Add the appropriate license before distributing the project publicly.
+MIT -- see [LICENSE](LICENSE).
 
 ---
 

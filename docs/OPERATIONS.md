@@ -32,7 +32,10 @@ startup rather than falling back:
 
 - `ARCHFORGE_SECURITY_USER` / `ARCHFORGE_SECURITY_PASSWORD` -- a Basic account
   for the design service and gateway.
-- `ADMIN_USER` / `ADMIN_PASSWORD` -- the gateway operator (and compiler admin).
+- `OPERATOR_ADMIN_USER` / `OPERATOR_ADMIN_PASSWORD` -- the gateway operator (and
+  compiler admin); the services receive them as `ADMIN_USER` / `ADMIN_PASSWORD`.
+- `DESIGN_ADMIN_USER` / `DESIGN_ADMIN_PASSWORD` -- the design service's Basic
+  administrator; the gateway also receives them as its design-admin slot.
 - `COMPILE_USER` / `COMPILE_PASSWORD` -- the compiler account.
 - `ARCHFORGE_AUTH_SECRET` -- at least 32 characters; signs user sessions. The
   gateway and design service must share it.

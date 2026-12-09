@@ -46,15 +46,20 @@ export function setup() {
     const registered = http.post(`${BASE}/api/v1/auth/register`,
       JSON.stringify({ username, password: PASSWORD, displayName: `Load ${i}` }),
       { headers: { "Content-Type": "application/json" }, tags: { kind: "setup" } });
-    if (registered.status !== 200) {
+    let token = registered.status === 200 ? registered.json("token") : undefined;
+    if (!token) {
+      // The account may already exist from an earlier run with the same stamp.
       const login = http.post(`${BASE}/api/v1/auth/login`,
         JSON.stringify({ username, password: PASSWORD }),
         { headers: { "Content-Type": "application/json" }, tags: { kind: "setup" } });
-      check(login, { "setup login works": (r) => r.status === 200 });
-      sessions.push({ username, token: login.json("token") });
-    } else {
-      sessions.push({ username, token: registered.json("token") });
+      token = login.status === 200 ? login.json("token") : undefined;
     }
+    if (!token) {
+      // A session without a token would make every virtual user fail with 401 and
+      // blame the thresholds; abort with the real reason instead.
+      throw new Error(`Could not create or sign in load-test account ${username}`);
+    }
+    sessions.push({ username, token });
   }
   return { sessions };
 }

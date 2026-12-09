@@ -88,8 +88,16 @@ export function notifySessionChanged(): void {
  * Called on sign-out and on a 401 for a request that carried a Bearer token: an
  * expired token is otherwise a dead end, where every page keeps failing while the
  * UI still claims to be signed in. The provider re-renders from the same store.
+ *
+ * With {@code expectedAuthorization}, the entry is cleared only if it still holds
+ * that exact credential. A slow request from an old session must not sign out a
+ * user who has already signed in again.
  */
-export function endSession(): void {
+export function endSession(expectedAuthorization?: string): void {
+  if (expectedAuthorization) {
+    const stored = parseSession(readRaw());
+    if (!stored || stored.authorization !== expectedAuthorization) return;
+  }
   writeRaw("");
   notifySessionChanged();
 }

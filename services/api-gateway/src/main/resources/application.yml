@@ -17,6 +17,10 @@ spring:
 
 server:
   port: ${SERVER_PORT:8080}
+  compression:
+    enabled: true
+    mime-types: application/json,application/problem+json,text/plain,text/markdown
+    min-response-size: 1024
 
 management:
   endpoints:

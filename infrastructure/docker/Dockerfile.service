@@ -53,12 +53,14 @@ WORKDIR /app
 COPY --from=build /build/services/${SERVICE}/target/${SERVICE}.jar app.jar
 RUN chown -R archforge:archforge /app
 
+# The log directory is created while still root: /var/log is not writable by the
+# runtime user, so doing this after USER fails the build.
+RUN mkdir -p /var/log/archforge && chown -R archforge:archforge /var/log/archforge
+
 USER archforge
 
 ENV ARCHFORGE_LOG_DIR=/var/log/archforge \
     JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -Duser.timezone=UTC -Djava.security.egd=file:/dev/urandom"
-
-RUN mkdir -p /var/log/archforge && chown -R archforge:archforge /var/log/archforge
 
 EXPOSE ${PORT}
 

@@ -30,7 +30,9 @@ export async function request<T>(authorization: string | null, path: string, opt
     // An expired session must not leave the UI claiming to be signed in while every
     // request fails. Clearing it sends the provider back to the sign-in form.
     if (response.status === 401 && authorization?.startsWith("Bearer ")) {
-      endSession();
+      // Scoped to this exact credential: a slow request from an old session must not
+      // sign out a user who has already signed in again.
+      endSession(authorization);
     }
     let detail = "";
     let storedRevision: number | undefined;

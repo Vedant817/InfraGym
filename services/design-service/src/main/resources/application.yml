@@ -49,6 +49,12 @@ spring:
 
 server:
   port: ${SERVER_PORT:8085}
+  # JSON API responses are large and highly compressible. On a slow link this is
+  # the difference between a run page that loads and one that crawls.
+  compression:
+    enabled: true
+    mime-types: application/json,application/problem+json,text/plain,text/markdown
+    min-response-size: 1024
 
 management:
   endpoints:

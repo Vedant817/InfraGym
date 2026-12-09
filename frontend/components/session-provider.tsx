@@ -34,10 +34,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     notifySessionChanged();
   }, []);
 
-  const signOut = useCallback(() => {
-    persist(null);
-    endSession();
-  }, [persist]);
+  const signOut = useCallback(() => endSession(), []);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
