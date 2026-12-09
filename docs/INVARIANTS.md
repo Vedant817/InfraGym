@@ -16,7 +16,7 @@ it but the code's intention.
 | 7 | A run's accounting reconciles: offered = served + failed + queued | `SimulationEntity.reconciles`; `LifecyclePersistenceTest` | example |
 | 8 | An evaluation that arrives before the simulation summary cannot store a score computed from nothing | `ProblemProgressService.record` (defers) | **open** -- no test delivers the events out of order |
 | 9 | A stored session is a Bearer token and nothing else | `defects.test.mjs` | example |
-| 10 | A 401 clears the stored session only if it still holds the credential the failed request used | `api.test.mjs` | example |
+| 10 | A 401 clears the stored session only if it still holds the credential the failed request used | `api.test.mjs` (50 generated pairs) | **proven** |
 | 11 | Reserved identities (Basic accounts, bootstrap admin) cannot be registered | `AuthServiceTest.reservedIdentitiesCannotBeClaimedByRegistration` | example |
 | 12 | Rubric weight sums cannot overflow | `ProblemScorerTest.arbitrarilyLargeWeightsAlwaysProduceTheWeightedShare` | **proven** (50 generated weight pairs) |
 | 13 | A published problem cannot be rewritten by a stale draft save | `ProblemRepository.findByIdForUpdate` | **open** -- the lock has no concurrent test |

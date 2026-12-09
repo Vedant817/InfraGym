@@ -120,3 +120,28 @@ test("a stale 401 does not clear a newer session", async () => {
     delete globalThis.window;
   }
 });
+
+test("endSession clears exactly when the stored credential matches, over generated pairs", async () => {
+  const memory = new Map();
+  globalThis.window = {
+    sessionStorage: {
+      getItem: (key) => memory.get(key) ?? null,
+      setItem: (key, value) => memory.set(key, value),
+      removeItem: (key) => memory.delete(key),
+    },
+  };
+  const { endSession, readRaw, writeRaw } = await import("../lib/session-store.ts");
+  try {
+    for (let i = 0; i < 50; i++) {
+      const stored = `Bearer token-${i}`;
+      // Half the cases match the stored credential, half are a newer session.
+      const presented = i % 2 === 0 ? stored : `Bearer token-${i}-newer`;
+      const entry = JSON.stringify({ authorization: stored, username: "qa" });
+      writeRaw(entry);
+      endSession(presented);
+      assert.equal(readRaw(), presented === stored ? "" : entry, `case ${i}`);
+    }
+  } finally {
+    delete globalThis.window;
+  }
+});
