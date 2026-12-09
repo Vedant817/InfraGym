@@ -84,4 +84,53 @@ class JwtCodecTest {
         assertThatThrownBy(() -> JwtCodec.issue(claims(now, now.minusSeconds(1)), SECRET))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    /**
+     * Property: whatever claims go in, the same claims come out of a verified token.
+     *
+     * This is the invariant every downstream ownership decision rests on -- the subject
+     * is the username -- so it is checked over generated values rather than one example.
+     */
+    @Test
+    void everyGeneratedClaimSetRoundTrips() {
+        java.util.Random random = new java.util.Random(42);
+        for (int i = 0; i < 50; i++) {
+            String subject = "user-" + random.nextInt(10_000);
+            String role = random.nextBoolean() ? "USER" : "ADMIN";
+            Instant issued = Instant.ofEpochSecond(1_800_000_000L + random.nextInt(100_000));
+            Instant expires = issued.plusSeconds(60 + random.nextInt(3_600));
+            String token = JwtCodec.issue(new JwtCodec.Claims(subject, role, null, issued, expires), SECRET);
+
+            JwtCodec.Claims verified = JwtCodec.verify(token, SECRET);
+
+            assertThat(verified.subject()).isEqualTo(subject);
+            assertThat(verified.role()).isEqualTo(role);
+            assertThat(verified.expiresAt()).isEqualTo(
+                    expires.truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
+        }
+    }
+
+    /**
+     * Property: flipping any single bit of the signature is rejected.
+     *
+     * This is the invariant that makes the signature mean something. Testing one
+     * tampered token would pass even if the comparison stopped after the first byte,
+     * so every byte position is exercised.
+     */
+    @Test
+    void everySingleByteTamperOfTheSignatureIsRejected() {
+        String token = JwtCodec.issue(claims(Instant.now(), Instant.now().plusSeconds(600)), SECRET);
+        String[] parts = token.split("\\.");
+        byte[] signature = Base64.getUrlDecoder().decode(parts[2]);
+
+        for (int index = 0; index < signature.length; index++) {
+            byte[] tampered = signature.clone();
+            tampered[index] ^= 0x01;
+            String forged = parts[0] + "." + parts[1] + "."
+                    + Base64.getUrlEncoder().withoutPadding().encodeToString(tampered);
+            assertThatThrownBy(() -> JwtCodec.verify(forged, SECRET))
+                    .as("byte %d", index)
+                    .isInstanceOf(JwtCodec.InvalidTokenException.class);
+        }
+    }
 }
