@@ -19,7 +19,7 @@ it but the code's intention.
 | 10 | A 401 clears the stored session only if it still holds the credential the failed request used | `api.test.mjs` (50 generated pairs) | **proven** |
 | 11 | Reserved identities (Basic accounts, bootstrap admin) cannot be registered | `AuthServiceTest.reservedIdentitiesCannotBeClaimedByRegistration` (40 generated spellings) | **proven** |
 | 12 | Rubric weight sums cannot overflow | `ProblemScorerTest.arbitrarilyLargeWeightsAlwaysProduceTheWeightedShare` | **proven** (50 generated weight pairs) |
-| 13 | A published problem cannot be rewritten by a stale draft save | `ProblemRepository.findByIdForUpdate` | **open** -- the lock has no concurrent test |
+| 13 | A published problem cannot be rewritten by a stale draft save | `ProblemEntityTest.aPublishedProblemCannotBeRewrittenByAStaleSave` guards the state; `findByIdForUpdate` makes the read current | partial -- state guard proven, concurrent path not yet tested |
 | 14 | One submission is scored at most once | `problem_results` primary key; `ProblemProgressPersistenceTest` | example |
 
 The next strongest case to prove is #13 (stale draft save versus publish), which needs a concurrent
