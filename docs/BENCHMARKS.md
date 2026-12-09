@@ -92,3 +92,10 @@ hold the user's request for the whole run, about **90× longer** to first byte.
 - `pg_trgm` indexes for the catalog's substring search.
 - Health checks were the real container bug: a build ARG used at runtime meant
   every service reported unhealthy and dependents raced their downstream.
+
+## Tuning experiments that did not help
+
+- Hikari pool 10 -> 25 at 250 VUs: 9442 requests with 0% failures, but p95 got
+  worse in that run (catalog 670 ms -> 1.15 s, overall 426 ms -> 729 ms). On a
+  single 1.85 GiB Docker VM the limit is CPU, not database connections, so the
+  change was reverted rather than kept without evidence.
