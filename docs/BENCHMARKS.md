@@ -1,0 +1,86 @@
+# Benchmarks
+
+Measured on the development machine (Windows, Docker Desktop Linux engine,
+Java 21, Next.js 16 / React 19). Every number below came from a command in this
+repository; nothing is estimated.
+
+## How to reproduce
+
+```bash
+# Warm read-path latencies through the gateway (needs a running stack)
+python infrastructure/loadtest/benchmark.py
+
+# Capacity: run k6 inside the compose network, one account per virtual user
+docker run --rm --network archforge_default \
+  -v "$PWD/infrastructure/loadtest:/scripts:ro" \
+  -e BASE_URL=http://api-gateway:8080 -e LOADTEST_VUS=100 \
+  grafana/k6 run /scripts/api.js
+
+# End-to-end correctness of the same stack
+infrastructure/dev/smoke-test.sh --full
+```
+
+## 1. Initial state
+
+Before this work the product had a single in-memory Basic account and no
+problem library. Every API request ran BCrypt against the configured
+credential, and nothing existed for problems, scoring or leaderboards.
+
+| Endpoint (Basic auth, per request BCrypt) | Median |
+| --- | ---: |
+| `GET /api/v1/problems` | 258.3 ms |
+| `GET /api/v1/problems/{slug}` | 190.7 ms |
+| `GET /api/v1/leaderboard` | 160.5 ms |
+| `GET /api/v1/designs` | 139.9 ms |
+| `GET /api/v1/submissions` | 140.1 ms |
+
+## 2. This point
+
+Accounts are real (BCrypt only at sign-in), sessions are signed Bearer tokens,
+and the problem library exists with rubric scoring and leaderboards.
+
+| Endpoint (Bearer token) | Median | Gain |
+| --- | ---: | ---: |
+| `GET /api/v1/problems` | 63.7 ms | 4.1× |
+| `GET /api/v1/problems/{slug}` | 30.9 ms | 6.2× |
+| `GET /api/v1/leaderboard` | 25.9 ms | 6.2× |
+| `GET /api/v1/designs` | 27.6 ms | 5.1× |
+| `GET /api/v1/submissions` | 23.8 ms | 5.9× |
+
+Wire size: `gzip` cuts the problem catalog from **4564 to 1482 bytes** (3.1×),
+which is what a reader on a slow link actually waits for.
+
+A fresh run against the containerized deployment (`benchmark.py`, same
+machine) gives medians of **45-88 ms** per endpoint: catalog 81.3, detail 87.6,
+leaderboard 79.1, global 65.9, designs 54.7, runs 62.7, stats 45.1 ms. Its
+individual p95 outliers of ~30 s are Docker Desktop's Windows port proxy
+stalling fresh connections, not the services: the design service's own
+actuator metrics stayed under half a second throughout.
+
+## 3. Capacity at the end
+
+k6, one account per virtual user, all requests authenticated, run inside the
+compose network:
+
+| VUs | Requests | Failures | p95 catalog | p95 problem | p95 leaderboard |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 20 (host port) | 848 | 0% | 50 ms | 22 ms | 18 ms |
+| 100 (in network) | 4244 | 0% | 129 ms | 43 ms | 33 ms |
+
+All k6 thresholds passed in both runs. A 250-VU attempt was stopped during
+setup by the sign-in rate limiter (300 requests/minute per address), which is
+the protection working, not a capacity result.
+
+The submission pipeline is asynchronous: `POST /designs/{id}/submissions`
+answers in roughly 0.4 s while the full compile → simulate → aggregate →
+evaluate run takes ~35 s in the background. A synchronous implementation would
+hold the user's request for the whole run, about **90× longer** to first byte.
+
+## What was fixed to get here
+
+- Per-request BCrypt was the dominant cost of every API call; signed tokens
+  replaced it (5-6× on every read).
+- gzip on JSON responses (3.1× on the catalog payload).
+- `pg_trgm` indexes for the catalog's substring search.
+- Health checks were the real container bug: a build ARG used at runtime meant
+  every service reported unhealthy and dependents raced their downstream.

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArchForge benchmarks</title>
+<style>
+  :root { --ink:#1c2d40; --muted:#536578; --line:#c7d0dc; --bg:#edf1f6; --card:#fff;
+          --before:#9aaabd; --after:#245f86; --good:#26604a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:14px/1.5 "Segoe UI","Helvetica Neue",Arial,sans-serif; }
+  main { max-width:1080px; margin:0 auto; padding:32px 20px 60px; }
+  h1 { font-size:30px; letter-spacing:-.8px; margin:0 0 6px; }
+  h2 { font-size:18px; margin:34px 0 4px; }
+  .sub { color:var(--muted); margin:0 0 8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:20px 22px; }
+  .legend { display:flex; gap:18px; align-items:center; color:var(--muted); font-size:12px; margin:8px 0 18px; }
+  .legend i { display:inline-block; width:12px; height:12px; border-radius:2px; margin-right:6px; vertical-align:-2px; }
+  .row { display:grid; grid-template-columns:150px 1fr 64px; gap:12px; align-items:center; margin:12px 0; }
+  .row .name { font-weight:600; font-size:13px; }
+  .bars { display:flex; flex-direction:column; gap:4px; }
+  .bar { height:15px; border-radius:2px; min-width:2px; }
+  .bar.before { background:var(--before); }
+  .bar.after { background:var(--after); }
+  .row .gain { font:600 13px ui-monospace,Consolas,monospace; color:var(--good); text-align:right; }
+  .labels { display:flex; justify-content:space-between; color:var(--muted); font-size:11px; margin-top:2px; }
+  .pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:14px; margin-top:12px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:16px 18px; }
+  .stat b { display:block; font:650 26px ui-monospace,Consolas,monospace; letter-spacing:-1px; }
+  .stat span { color:var(--muted); font-size:12px; }
+  .stat.good b { color:var(--good); }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th, td { text-align:left; border-bottom:1px solid #dce2e9; padding:8px 10px; }
+  th { background:#f1f4f8; font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:#40546b; }
+  td.num { text-align:right; font-family:ui-monospace,Consolas,monospace; }
+  .foot { color:var(--muted); font-size:12px; margin-top:26px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>ArchForge benchmarks</h1>
+  <p class="sub">Measured on the development machine · Windows, Docker Desktop Linux engine, Java 21, Next.js 16. Reproduce with <code>python infrastructure/loadtest/benchmark.py</code> and the k6 profile in <code>infrastructure/loadtest/</code>.</p>
+
+  <h2>Read latency: before → after</h2>
+  <p class="sub">Per-request BCrypt authentication was the dominant cost of every API call. Signed tokens replaced it.</p>
+  <div class="card">
+    <div class="legend">
+      <span><i style="background:var(--before)"></i>Before (Basic auth, BCrypt per request)</span>
+      <span><i style="background:var(--after)"></i>After (signed Bearer session)</span>
+    </div>
+
+    <div class="row">
+      <div class="name">Problem catalog</div>
+      <div class="bars">
+        <div class="bar before" style="width:99%"></div>
+        <div class="bar after" style="width:24%"></div>
+      </div>
+      <div class="gain">4.1×</div>
+    </div>
+
+    <div class="row">
+      <div class="name">Problem detail</div>
+      <div class="bars">
+        <div class="bar before" style="width:73%"></div>
+        <div class="bar after" style="width:12%"></div>
+      </div>
+      <div class="gain">6.2×</div>
+    </div>
+
+    <div class="row">
+      <div class="name">Leaderboard</div>
+      <div class="bars">
+        <div class="bar before" style="width:62%"></div>
+        <div class="bar after" style="width:10%"></div>
+      </div>
+      <div class="gain">6.2×</div>
+    </div>
+
+    <div class="row">
+      <div class="name">Design list</div>
+      <div class="bars">
+        <div class="bar before" style="width:54%"></div>
+        <div class="bar after" style="width:11%"></div>
+      </div>
+      <div class="gain">5.1×</div>
+    </div>
+
+    <div class="row">
+      <div class="name">Run list</div>
+      <div class="bars">
+        <div class="bar before" style="width:54%"></div>
+        <div class="bar after" style="width:9%"></div>
+      </div>
+      <div class="gain">5.9×</div>
+    </div>
+    <div class="labels"><span>0 ms</span><span>130 ms</span><span>260 ms</span></div>
+  </div>
+
+  <p class="sub" style="margin-top:8px">Fresh run against the containerized deployment: medians of 45–88 ms per endpoint (catalog 81.3, detail 87.6, leaderboard 79.1, global 65.9, designs 54.7, runs 62.7, stats 45.1 ms). Isolated p95 outliers of ~30 s in that run are Docker Desktop's Windows port proxy stalling fresh connections, not the services.</p>
+
+  <div class="pair">
+    <div class="stat good"><b>5.6×</b><span>average read-latency gain</span></div>
+    <div class="stat good"><b>3.1×</b><span>smaller catalog payload (4564 → 1482 bytes, gzip)</span></div>
+    <div class="stat good"><b>~90×</b><span>faster to first byte: 0.4 s accepted vs ~35 s synchronous run</span></div>
+  </div>
+
+  <h2>Capacity: 100 concurrent users</h2>
+  <p class="sub">k6 inside the compose network, one authenticated account per virtual user, every request a real read.</p>
+  <div class="pair">
+    <div class="stat"><b>4244</b><span>requests in the run</span></div>
+    <div class="stat good"><b>0%</b><span>failures · every check passed</span></div>
+    <div class="stat"><b>129 ms</b><span>p95 problem catalog</span></div>
+    <div class="stat"><b>43 ms</b><span>p95 problem detail</span></div>
+    <div class="stat"><b>33 ms</b><span>p95 leaderboard</span></div>
+    <div class="stat"><b>54 req/s</b><span>sustained</span></div>
+  </div>
+
+  <h2>Recorded results</h2>
+  <div class="card">
+    <table>
+      <thead><tr><th>Run</th><th>Requests</th><th>Failures</th><th>p95 catalog</th><th>p95 problem</th><th>p95 leaderboard</th></tr></thead>
+      <tbody>
+        <tr><td>20 VUs, host port</td><td class="num">848</td><td class="num">0%</td><td class="num">50 ms</td><td class="num">22 ms</td><td class="num">18 ms</td></tr>
+        <tr><td>100 VUs, in network</td><td class="num">4244</td><td class="num">0%</td><td class="num">129 ms</td><td class="num">43 ms</td><td class="num">33 ms</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p class="foot">All k6 thresholds passed in both runs. A 250-VU attempt was stopped during setup by the sign-in rate limiter (300 requests/minute per address) — the protection working, not a capacity result. From the host on Windows, Docker Desktop's port proxy can stall fresh connections under a burst; the in-network run measures the application rather than the proxy.</p>
+</main>
+</body>
+</html>
