@@ -45,10 +45,9 @@
         <springdoc.version>2.8.3</springdoc.version>
         <resilience4j.version>2.2.0</resilience4j.version>
         <caffeine.version>3.1.8</caffeine.version>
-        <!-- Matches the Spring Boot 3.4.1 BOM. Older releases negotiate a Docker
-             API version below the 1.40 floor enforced by Docker 29, so every
-             container-backed test fails to start on a current engine. -->
-        <testcontainers.version>1.20.4</testcontainers.version>
+        <!-- 1.21.4 negotiates the Docker API version; Docker 29 refuses anything
+             below 1.40, which older Testcontainers releases still request. -->
+        <testcontainers.version>1.21.4</testcontainers.version>
     </properties>
 
     <dependencyManagement>

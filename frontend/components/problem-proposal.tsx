@@ -11,7 +11,10 @@ import { useSession } from "./session-provider";
 
 const DIFFICULTIES: ProblemDifficulty[] = ["EASY", "MEDIUM", "HARD", "EXPERT"];
 const KINDS: RubricCriterion["kind"][] = ["COMPONENT", "METRIC", "REDUNDANCY", "EVALUATION"];
-const NODE_TYPES = ["client", "cdn", "load_balancer", "gateway", "auth", "service", "worker", "function", "queue", "database", "cache", "storage", "monitoring", "external"];
+// Uppercase to match what the server stores and returns. The labels are lowercased
+// for reading; a select whose values disagree with the state shows one thing and
+// submits another.
+const NODE_TYPES = ["CLIENT", "CDN", "LOAD_BALANCER", "GATEWAY", "AUTH", "SERVICE", "WORKER", "FUNCTION", "QUEUE", "DATABASE", "CACHE", "STORAGE", "MONITORING", "EXTERNAL"];
 const METRICS = ["p99_latency_ms", "p95_latency_ms", "p50_latency_ms", "error_rate", "peak_error_rate", "utilization", "cache_hit_rate", "throughput_rps", "completion_rate", "offered_requests", "failed_requests", "queue_depth", "reconciles", "evaluation_score"];
 
 function blankCriterion(index: number): RubricCriterion {
@@ -156,9 +159,16 @@ export function ProblemProposal({ editId }: { editId?: string }) {
           <div className="form-grid">
             <label>Key<input value={criterion.key} onChange={(event) => updateCriterion(index, { key: event.target.value })} disabled={pending} /></label>
             <label>Title<input value={criterion.title} onChange={(event) => updateCriterion(index, { title: event.target.value })} disabled={pending} /></label>
-            <label>Kind<select value={criterion.kind} onChange={(event) => updateCriterion(index, { kind: event.target.value as RubricCriterion["kind"] })} disabled={pending}>{KINDS.map((kind) => <option key={kind} value={kind}>{kind}</option>)}</select></label>
+            <label>Kind<select value={criterion.kind} onChange={(event) => {
+              const kind = event.target.value as RubricCriterion["kind"];
+              // The select shows a fallback for a null operator, so the state has to
+              // take the same default or the form rejects what the author sees as set.
+              updateCriterion(index, kind === "METRIC"
+                ? { kind, operator: criterion.operator ?? "LTE", metric: criterion.metric ?? "p99_latency_ms" }
+                : { kind });
+            }} disabled={pending}>{KINDS.map((kind) => <option key={kind} value={kind}>{kind}</option>)}</select></label>
             <label>Weight<input type="number" min={1} max={100} value={criterion.weight} onChange={(event) => updateCriterion(index, { weight: Number(event.target.value) })} disabled={pending} /></label>
-            {(criterion.kind === "COMPONENT" || criterion.kind === "REDUNDANCY") && <label>Node type<select value={criterion.nodeType ?? "SERVICE"} onChange={(event) => updateCriterion(index, { nodeType: event.target.value })} disabled={pending}>{NODE_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>}
+            {(criterion.kind === "COMPONENT" || criterion.kind === "REDUNDANCY") && <label>Node type<select value={criterion.nodeType ?? "SERVICE"} onChange={(event) => updateCriterion(index, { nodeType: event.target.value })} disabled={pending}>{NODE_TYPES.map((type) => <option key={type} value={type}>{type.toLowerCase()}</option>)}</select></label>}
             {criterion.kind === "METRIC" && <>
               <label>Metric<select value={criterion.metric ?? ""} onChange={(event) => updateCriterion(index, { metric: event.target.value })} disabled={pending}><option value="">Choose…</option>{METRICS.map((metric) => <option key={metric} value={metric}>{metric}</option>)}</select></label>
               <label>Operator<select value={criterion.operator ?? "LTE"} onChange={(event) => updateCriterion(index, { operator: event.target.value as RubricCriterion["operator"] })} disabled={pending}><option value="LTE">≤</option><option value="GTE">≥</option><option value="EQ">=</option></select></label>

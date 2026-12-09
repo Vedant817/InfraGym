@@ -87,53 +87,74 @@ public class ProblemService {
     @Transactional
     public ProblemEntity update(UUID id, ProblemDtos.ProposalRequest request,
                                 String userId, boolean admin) {
-        ProblemEntity problem = problems.findById(id).orElseThrow(ProblemService::notFound);
+        ProblemEntity problem = problems.findByIdForUpdate(id).orElseThrow(ProblemService::notFound);
         requireAuthorOrAdmin(problem, userId, admin);
         String slug = request.slug() == null || request.slug().isBlank()
                 ? problem.getSlug()
                 : uniqueSlug(slugCandidate(request), problem.getId());
-        problem.rewrite(slug, request.title(), request.summary(), request.statement(),
-                parseDifficulty(request.difficulty()),
-                writeTags(request.tags()), scenario(request.scenario()),
-                writeNullable(request.starterTopology()), writeRubric(request.rubric()),
-                passingScore(request.passingScore()), timeLimit(request.timeLimitSeconds()));
+        try {
+            problem.rewrite(slug, request.title(), request.summary(), request.statement(),
+                    parseDifficulty(request.difficulty()),
+                    writeTags(request.tags()), scenario(request.scenario()),
+                    writeNullable(request.starterTopology()), writeRubric(request.rubric()),
+                    passingScore(request.passingScore()), timeLimit(request.timeLimitSeconds()));
+        } catch (IllegalStateException e) {
+            // The row was locked, so this is a problem that was published between the
+            // author opening the editor and saving: the edit is refused, not applied.
+            throw conflict(e.getMessage());
+        }
         return problems.save(problem);
     }
 
     @Transactional
     public ProblemEntity submitForReview(UUID id, String userId, boolean admin) {
-        ProblemEntity problem = problems.findById(id).orElseThrow(ProblemService::notFound);
+        ProblemEntity problem = problems.findByIdForUpdate(id).orElseThrow(ProblemService::notFound);
         requireAuthorOrAdmin(problem, userId, admin);
         validateForReview(problem);
-        problem.submitForReview();
+        try {
+            problem.submitForReview();
+        } catch (IllegalStateException e) {
+            throw conflict(e.getMessage());
+        }
         return problems.save(problem);
     }
 
     @Transactional
-    public ProblemEntity review(UUID id, ProblemDtos.ReviewRequest request, boolean admin) {
+    public ProblemEntity review(UUID id, ProblemDtos.ReviewRequest request, String reviewer,
+                                boolean admin) {
         if (!admin) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Only a reviewer can publish or reject a problem");
         }
-        ProblemEntity problem = problems.findById(id).orElseThrow(ProblemService::notFound);
+        ProblemEntity problem = problems.findByIdForUpdate(id).orElseThrow(ProblemService::notFound);
+        if (problem.authoredBy(reviewer)) {
+            // A reviewer approving their own proposal is not a review. Another
+            // administrator has to look at it.
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "A problem cannot be reviewed by its own author");
+        }
         String decision = request == null || request.decision() == null
                 ? "" : request.decision().trim().toUpperCase(Locale.ROOT);
         String notes = request == null ? null : request.notes();
-        switch (decision) {
-            case "APPROVE", "PUBLISH" -> {
-                validateForReview(problem);
-                problem.publish(notes);
+        try {
+            switch (decision) {
+                case "APPROVE", "PUBLISH" -> {
+                    validateForReview(problem);
+                    problem.publish(notes);
+                }
+                case "REJECT" -> problem.reject(notes == null || notes.isBlank()
+                        ? "Sent back by a reviewer without notes." : notes);
+                default -> throw badRequest("decision must be APPROVE or REJECT");
             }
-            case "REJECT" -> problem.reject(notes == null || notes.isBlank()
-                    ? "Sent back by a reviewer without notes." : notes);
-            default -> throw badRequest("decision must be APPROVE or REJECT");
+        } catch (IllegalStateException e) {
+            throw conflict(e.getMessage());
         }
         return problems.save(problem);
     }
 
     @Transactional
     public ProblemEntity archive(UUID id, String userId, boolean admin) {
-        ProblemEntity problem = problems.findById(id).orElseThrow(ProblemService::notFound);
+        ProblemEntity problem = problems.findByIdForUpdate(id).orElseThrow(ProblemService::notFound);
         requireAuthorOrAdmin(problem, userId, admin);
         problem.archive();
         return problems.save(problem);
@@ -171,37 +192,25 @@ public class ProblemService {
                                                  String status, boolean mine, String userId,
                                                  boolean admin, int limit) {
         ProblemDifficulty filter = ProblemDifficulty.from(difficulty);
-        int page = clamp(limit);
-        List<ProblemEntity> found;
+        ProblemStatus statusFilter;
         if (mine) {
-            found = problems.findByAuthorIdOrderByUpdatedAtDesc(userId, PageRequest.of(0, page));
-            if (status != null && !status.isBlank()) {
-                ProblemStatus wanted = parseStatus(status);
-                found = found.stream().filter(problem -> problem.getStatus() == wanted).toList();
-            }
-        } else if (status != null && !status.isBlank() && admin) {
-            found = problems.findByStatusOrderByUpdatedAtDesc(parseStatus(status),
-                    PageRequest.of(0, page));
+            statusFilter = status == null || status.isBlank() ? null : parseStatus(status);
+        } else if (admin && status != null && !status.isBlank()) {
+            statusFilter = parseStatus(status);
         } else {
-            String like = q == null || q.isBlank() ? null : "%" + q.trim().toLowerCase(Locale.ROOT) + "%";
-            found = problems.browse(filter, like, PageRequest.of(0, page));
+            // The catalog is public only. Drafts and rejected proposals are reachable
+            // through `mine` or through a reviewer's status filter, never by browsing.
+            statusFilter = ProblemStatus.PUBLISHED;
         }
-        String tagFilter = tag == null || tag.isBlank() ? null : tag.trim().toLowerCase(Locale.ROOT);
-        List<ProblemDtos.ProblemSummary> rows = new ArrayList<>(found.size());
-        for (ProblemEntity problem : found) {
-            if (filter != null && problem.getDifficulty() != filter) {
-                continue;
-            }
-            List<String> tags = readTags(problem.getTags());
-            if (tagFilter != null && tags.stream().noneMatch(t -> t.toLowerCase(Locale.ROOT).equals(tagFilter))) {
-                continue;
-            }
-            if (q != null && !q.isBlank() && !matchesText(problem, q)) {
-                continue;
-            }
-            rows.add(summary(problem));
-        }
-        return List.copyOf(rows);
+        String like = q == null || q.isBlank()
+                ? null : "%" + q.trim().toLowerCase(Locale.ROOT) + "%";
+        String tagPattern = tag == null || tag.isBlank()
+                ? null : "%\"" + tag.trim().toLowerCase(Locale.ROOT) + "\"%";
+        return problems.search(statusFilter, mine ? userId : null, filter, like, tagPattern,
+                        PageRequest.of(0, clamp(limit)))
+                .stream()
+                .map(this::summary)
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -405,13 +414,6 @@ public class ProblemService {
         return Math.max(1, Math.min(limit <= 0 ? DEFAULT_LIMIT : limit, MAX_LIMIT));
     }
 
-    private static boolean matchesText(ProblemEntity problem, String q) {
-        String needle = q.trim().toLowerCase(Locale.ROOT);
-        return problem.getTitle().toLowerCase(Locale.ROOT).contains(needle)
-                || (problem.getSummary() != null
-                && problem.getSummary().toLowerCase(Locale.ROOT).contains(needle));
-    }
-
     private String writeTags(List<String> tags) {
         Set<String> unique = new LinkedHashSet<>();
         if (tags != null) {
@@ -474,6 +476,10 @@ public class ProblemService {
 
     private static ResponseStatusException badRequest(String reason) {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, reason);
+    }
+
+    private static ResponseStatusException conflict(String reason) {
+        return new ResponseStatusException(HttpStatus.CONFLICT, reason);
     }
 
     private static ResponseStatusException notFound() {

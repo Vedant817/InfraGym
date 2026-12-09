@@ -240,7 +240,8 @@ export interface ProblemDetail extends ProblemSummary {
   timeLimitSeconds: number;
   reviewNotes: string | null;
   createdAt: string;
-  myBestScore: number | null;
+  /** Absent until the user has a scored run on this problem. */
+  myBestScore?: number | null;
   mySolved: boolean;
 }
 

@@ -39,7 +39,7 @@ USER archforge
 # Match ARCHFORGE_LOG_DIR in archforge-logback.xml: a non-writable path would make
 # logback fail at startup and abort the context.
 ENV ARCHFORGE_LOG_DIR=/var/log/archforge \
-    JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -Djava.security.egd=file:/dev/urandom"
+    JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -Duser.timezone=UTC -Djava.security.egd=file:/dev/urandom"
 
 RUN mkdir -p /var/log/archforge && chown -R archforge:archforge /var/log/archforge
 

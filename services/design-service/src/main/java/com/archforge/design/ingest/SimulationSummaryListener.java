@@ -4,6 +4,7 @@ import com.archforge.contracts.event.AggregatedMetricEvent;
 import com.archforge.contracts.event.SimulationSummaryEvent;
 import com.archforge.design.domain.NodeMetric;
 import com.archforge.design.domain.SimulationEntity;
+import com.archforge.design.problems.ProblemProgressService;
 import com.archforge.design.repository.NodeMetricRepository;
 import com.archforge.design.repository.SimulationRepository;
 import com.archforge.design.repository.SubmissionRepository;
@@ -43,17 +44,20 @@ public class SimulationSummaryListener {
     private final NodeMetricRepository metrics;
     private final ObjectMapper objectMapper;
     private final MeterRegistry meterRegistry;
+    private final ProblemProgressService problemProgress;
 
     public SimulationSummaryListener(SimulationRepository simulations,
                                      SubmissionRepository submissions,
                                      NodeMetricRepository metrics,
                                      ObjectMapper objectMapper,
-                                     MeterRegistry meterRegistry) {
+                                     MeterRegistry meterRegistry,
+                                     ProblemProgressService problemProgress) {
         this.simulations = simulations;
         this.submissions = submissions;
         this.metrics = metrics;
         this.objectMapper = objectMapper;
         this.meterRegistry = meterRegistry;
+        this.problemProgress = problemProgress;
     }
 
     @KafkaListener(
@@ -152,6 +156,14 @@ public class SimulationSummaryListener {
         if (!simulation.getWarnings().isBlank()
                 && !List.of("[]", "null").contains(simulation.getWarnings())) {
             meterRegistry.counter("design.summary.incomplete_trace").increment();
+        }
+
+        // The evaluation topic and this one are consumed independently, so an evaluation
+        // can arrive before the measurements it scores. Scoring is attempted from both
+        // listeners; whichever sees the run complete last does it, and the result table's
+        // key on the submission makes the other attempt a no-op.
+        if (submission.getProblemId() != null) {
+            problemProgress.record(submission);
         }
     }
 

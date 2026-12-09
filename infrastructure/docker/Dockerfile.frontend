@@ -1,0 +1,38 @@
+# syntax=docker/dockerfile:1
+#
+# The Next.js frontend, built as a standalone server.
+#
+# `output: "standalone"` in next.config.ts makes the build emit a server with only
+# the modules it actually imports, so the runtime image does not need the whole
+# node_modules tree. The build context is the repository root; only frontend/ is
+# copied in.
+
+FROM node:24-alpine AS deps
+WORKDIR /app
+COPY frontend/package.json frontend/package-lock.json ./
+# ci, not install: the lockfile is the contract, and an image built from a
+# drifting dependency tree is not reproducible.
+RUN npm ci
+
+FROM node:24-alpine AS build
+WORKDIR /app
+ENV NEXT_TELEMETRY_DISABLED=1
+COPY --from=deps /app/node_modules ./node_modules
+COPY frontend/ ./
+RUN npm run build
+
+FROM node:24-alpine AS runtime
+WORKDIR /app
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
+RUN addgroup -S nextjs && adduser -S -G nextjs nextjs
+COPY --from=build /app/public ./public
+COPY --from=build /app/.next/standalone ./
+COPY --from=build /app/.next/static ./.next/static
+USER nextjs
+EXPOSE 3000
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+    CMD wget -q -O- http://localhost:3000/ >/dev/null || exit 1
+CMD ["node", "server.js"]

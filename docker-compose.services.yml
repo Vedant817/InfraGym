@@ -1,0 +1,213 @@
+# The application tier, in containers.
+#
+# Run together with the infrastructure file from the repository root:
+#
+#   cp .env.example .env    # then set real credentials in .env
+#   docker compose -f docker-compose.yml -f docker-compose.services.yml up -d --build
+#
+# Every service here speaks to the infrastructure by its compose service name, not
+# localhost: inside the compose network, `localhost` is the container itself.
+#
+# Credentials are required, never defaulted. A stack that starts with admin/admin
+# is how a "local only" deployment ends up exposed on a laptop in a café.
+
+name: archforge
+
+x-service-build: &service-build
+  context: .
+  dockerfile: infrastructure/docker/Dockerfile.service
+
+x-kafka-env: &kafka-env
+  KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  graph-compiler:
+    build:
+      <<: *service-build
+      args:
+        SERVICE: graph-compiler
+        PORT: 8081
+    ports:
+      - "${GRAPH_COMPILER_PORT:-8081}:8081"
+    environment:
+      <<: *kafka-env
+      SERVER_PORT: 8081
+      SECURITY_ENABLED: "true"
+      COMPILE_USER: ${COMPILE_USER:?set COMPILE_USER and COMPILE_PASSWORD in .env}
+      COMPILE_PASSWORD: ${COMPILE_PASSWORD:?set COMPILE_USER and COMPILE_PASSWORD in .env}
+      ADMIN_USER: ${ADMIN_USER:?set ADMIN_USER and ADMIN_PASSWORD in .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_USER and ADMIN_PASSWORD in .env}
+      GATEWAY_ALLOWED_ORIGINS: ${GATEWAY_ALLOWED_ORIGINS:-http://localhost:3000}
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+
+  simulation-engine:
+    build:
+      <<: *service-build
+      args:
+        SERVICE: simulation-engine
+        PORT: 8082
+    ports:
+      - "${SIMULATION_ENGINE_PORT:-8082}:8082"
+    environment:
+      <<: *kafka-env
+      SERVER_PORT: 8082
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+
+  telemetry-aggregator:
+    build:
+      <<: *service-build
+      args:
+        SERVICE: telemetry-aggregator
+        PORT: 8083
+    ports:
+      - "${TELEMETRY_AGGREGATOR_PORT:-8083}:8083"
+    environment:
+      <<: *kafka-env
+      SERVER_PORT: 8083
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+
+  ai-evaluator:
+    build:
+      <<: *service-build
+      args:
+        SERVICE: ai-evaluator
+        PORT: 8084
+    ports:
+      - "${AI_EVALUATOR_PORT:-8084}:8084"
+    environment:
+      <<: *kafka-env
+      SERVER_PORT: 8084
+      # Optional: without a key the evaluator degrades to its arithmetic
+      # assessment instead of failing the run.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+
+  canvas-session:
+    build:
+      <<: *service-build
+      args:
+        SERVICE: canvas-session
+        PORT: 8086
+    ports:
+      - "${CANVAS_SESSION_PORT:-8086}:8086"
+    environment:
+      SERVER_PORT: 8086
+      ARCHFORGE_VALKEY_HOST: valkey
+      ARCHFORGE_VALKEY_PORT: 6379
+    depends_on:
+      valkey:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+
+  design-service:
+    build:
+      <<: *service-build
+      args:
+        SERVICE: design-service
+        PORT: 8085
+    ports:
+      - "${DESIGN_SERVICE_PORT:-8085}:8085"
+    environment:
+      <<: *kafka-env
+      SERVER_PORT: 8085
+      ARCHFORGE_POSTGRES_URL: jdbc:postgresql://postgres:5432/archforge
+      ARCHFORGE_POSTGRES_USER: ${POSTGRES_USER:-archforge}
+      ARCHFORGE_POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-archforge}
+      ARCHFORGE_MONGO_URI: mongodb://${MONGO_USER:-archforge}:${MONGO_PASSWORD:-archforge}@mongodb:27017/archforge?authSource=admin
+      ARCHFORGE_VALKEY_HOST: valkey
+      ARCHFORGE_VALKEY_PORT: 6379
+      ARCHFORGE_SECURITY_ENABLED: "true"
+      ARCHFORGE_SECURITY_USER: ${ARCHFORGE_SECURITY_USER:?set ARCHFORGE_SECURITY_USER and ARCHFORGE_SECURITY_PASSWORD in .env}
+      ARCHFORGE_SECURITY_PASSWORD: ${ARCHFORGE_SECURITY_PASSWORD:?set ARCHFORGE_SECURITY_USER and ARCHFORGE_SECURITY_PASSWORD in .env}
+      ARCHFORGE_SECURITY_ADMIN_USER: ${ARCHFORGE_SECURITY_DESIGN_ADMIN_USER:-}
+      ARCHFORGE_SECURITY_ADMIN_PASSWORD: ${ARCHFORGE_SECURITY_DESIGN_ADMIN_PASSWORD:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *default-logging
+
+  api-gateway:
+    build:
+      <<: *service-build
+      args:
+        SERVICE: api-gateway
+        PORT: 8080
+    ports:
+      - "${API_GATEWAY_PORT:-8080}:8080"
+    environment:
+      <<: *kafka-env
+      SERVER_PORT: 8080
+      ARCHFORGE_VALKEY_HOST: valkey
+      ARCHFORGE_VALKEY_PORT: 6379
+      GRAPH_COMPILER_URL: http://graph-compiler:8081
+      CANVAS_SESSION_URL: http://canvas-session:8086
+      CANVAS_WEBSOCKET_URL: ws://canvas-session:8086
+      AI_EVALUATOR_URL: http://ai-evaluator:8084
+      DESIGN_SERVICE_URL: http://design-service:8085
+      ARCHFORGE_SECURITY_USER: ${ARCHFORGE_SECURITY_USER:?set ARCHFORGE_SECURITY_USER and ARCHFORGE_SECURITY_PASSWORD in .env}
+      ARCHFORGE_SECURITY_PASSWORD: ${ARCHFORGE_SECURITY_PASSWORD:?set ARCHFORGE_SECURITY_USER and ARCHFORGE_SECURITY_PASSWORD in .env}
+      COMPILE_USER: ${COMPILE_USER:?set COMPILE_USER and COMPILE_PASSWORD in .env}
+      COMPILE_PASSWORD: ${COMPILE_PASSWORD:?set COMPILE_USER and COMPILE_PASSWORD in .env}
+      ADMIN_USER: ${ADMIN_USER:?set ADMIN_USER and ADMIN_PASSWORD in .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_USER and ADMIN_PASSWORD in .env}
+      ARCHFORGE_SECURITY_DESIGN_ADMIN_USER: ${ARCHFORGE_SECURITY_DESIGN_ADMIN_USER:-}
+      ARCHFORGE_SECURITY_DESIGN_ADMIN_PASSWORD: ${ARCHFORGE_SECURITY_DESIGN_ADMIN_PASSWORD:-}
+      GATEWAY_ALLOWED_ORIGINS: ${GATEWAY_ALLOWED_ORIGINS:-http://localhost:3000}
+    depends_on:
+      valkey:
+        condition: service_healthy
+      design-service:
+        condition: service_started
+      graph-compiler:
+        condition: service_started
+    restart: unless-stopped
+    logging: *default-logging
+
+  frontend:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.frontend
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    environment:
+      # Server-side only: the browser talks to the same-origin proxy.
+      API_GATEWAY_URL: http://api-gateway:8080
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+    depends_on:
+      api-gateway:
+        condition: service_started
+    restart: unless-stopped
+    logging: *default-logging

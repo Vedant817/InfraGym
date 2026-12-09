@@ -78,14 +78,28 @@ public class SubmissionService {
         DesignEntity design = designs.findByIdAndUserId(designId, userId)
                 .orElseThrow(() -> new DesignNotFoundException(designId));
 
+        // fromValue throws on an unknown name. Callers that used to pass junk through
+        // findByValue stored it as steady state and then simulated a different experiment
+        // from the one the user asked for.
+        ScenarioType resolvedScenario = ScenarioType.fromValue(scenario);
+
         // Resolved before anything is stored: a run that claims to answer a problem that does
         // not exist (or was never published) would be scored against nothing and still count
         // as an attempt in the user's history.
         if (problemId != null) {
-            problems.findById(problemId)
+            var problem = problems.findById(problemId)
                     .filter(candidate -> candidate.getStatus().isPublic())
                     .orElseThrow(() -> new IllegalArgumentException(
                             "No published problem with id " + problemId));
+            if (!problem.getScenario().equals(resolvedScenario.getValue())) {
+                // The problem defines the workload its rubric was written for. A run under a
+                // different workload would be scored against measurements the criteria never
+                // anticipated -- a steady-state run credited for a flash-sale problem.
+                throw new IllegalArgumentException(
+                        "This problem runs under the '" + problem.getScenario()
+                                + "' workload, but the submission asked for '"
+                                + resolvedScenario.getValue() + "'");
+            }
         }
 
         var document = canvases.findByDesignIdAndUserId(designId.toString(), userId)
@@ -94,10 +108,6 @@ public class SubmissionService {
                                 + "reference something that was drawn."));
 
         Topology topology = objectMapper.convertValue(document.getTopology(), Topology.class);
-        // fromValue throws on an unknown name. Callers that used to pass junk through
-        // findByValue stored it as steady state and then simulated a different experiment
-        // from the one the user asked for.
-        ScenarioType resolvedScenario = ScenarioType.fromValue(scenario);
 
         UUID submissionId = UUID.randomUUID();
         SubmissionEntity submission = SubmissionEntity.create(

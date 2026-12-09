@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { initialScenarioValue } from "@/lib/scenario";
 import { useResource } from "@/lib/use-resource";
@@ -25,6 +25,16 @@ export function ScenarioField({ name, defaultValue, disabled, onChange }: { name
   const [value, setValue] = useState<string | null>(null);
   const selected = value ?? initialScenarioValue(defaultValue, options);
   const description = options.find((option) => option.value === selected)?.description;
+  // Report the resolved value once, not only on a user change: on an edit form the
+  // parent starts from its own state, and a stored scenario that resolves to a
+  // different option would otherwise be submitted while the select shows another.
+  const reported = useRef<string | null>(null);
+  useEffect(() => {
+    if (selected && reported.current !== selected) {
+      reported.current = selected;
+      onChange?.(selected);
+    }
+  }, [selected, onChange]);
 
   if (resource.loading) return <div><Loading>Loading workloads…</Loading><input className="sr-only" name={name} value="" required readOnly tabIndex={-1} aria-hidden="true" /></div>;
   if (resource.error || options.length === 0) {

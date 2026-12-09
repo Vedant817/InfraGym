@@ -1,0 +1,70 @@
+# syntax=docker/dockerfile:1
+#
+# One build definition for every Spring service in the reactor.
+#
+# The services differ only in which module is packaged and which port it listens
+# on, so a per-service copy of this file would be seven places to fix the next
+# time the base image or the JVM flags change. Pass SERVICE and PORT as build
+# arguments (see docker-compose.services.yml).
+#
+# The build context is the repository root: every service is built by the same
+# reactor, and it needs the parent pom plus the library modules it depends on.
+
+ARG SERVICE
+ARG PORT
+
+FROM maven:3.9-eclipse-temurin-21 AS build
+
+ARG SERVICE
+WORKDIR /build
+
+# Resolve dependencies before copying sources so a code-only change does not
+# re-download the world. Missing poms are tolerated by the offline step; the
+# real build below copies every module it needs.
+COPY pom.xml ./
+COPY services/contracts/pom.xml services/contracts/
+COPY services/messaging/pom.xml services/messaging/
+COPY services/graph-compiler/pom.xml services/graph-compiler/
+COPY services/simulation-engine/pom.xml services/simulation-engine/
+COPY services/telemetry-aggregator/pom.xml services/telemetry-aggregator/
+COPY services/ai-evaluator/pom.xml services/ai-evaluator/
+COPY services/canvas-session/pom.xml services/canvas-session/
+COPY services/design-service/pom.xml services/design-service/
+COPY services/api-gateway/pom.xml services/api-gateway/
+
+RUN mvn -B -q dependency:go-offline -DskipTests || true
+
+COPY services/contracts services/contracts
+COPY services/messaging services/messaging
+COPY services/${SERVICE} services/${SERVICE}
+
+RUN mvn -B -q -pl services/${SERVICE} -am package -DskipTests
+
+# Runtime stage: no Maven, no sources, no shell tooling beyond the JRE image.
+FROM eclipse-temurin:21-jre-alpine AS runtime
+
+ARG SERVICE
+ARG PORT
+
+RUN addgroup -S archforge && adduser -S -G archforge -h /app archforge
+
+WORKDIR /app
+
+COPY --from=build /build/services/${SERVICE}/target/${SERVICE}.jar app.jar
+RUN chown -R archforge:archforge /app
+
+USER archforge
+
+ENV ARCHFORGE_LOG_DIR=/var/log/archforge \
+    JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError -Duser.timezone=UTC -Djava.security.egd=file:/dev/urandom"
+
+RUN mkdir -p /var/log/archforge && chown -R archforge:archforge /var/log/archforge
+
+EXPOSE ${PORT}
+
+# Probes are permitted without credentials by every service's security config,
+# so requiring a credential here would make the container fail its own gate.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=45s --retries=5 \
+    CMD wget -q -O- http://localhost:${PORT}/actuator/health/readiness || exit 1
+
+ENTRYPOINT ["java", "-jar", "/app/app.jar"]

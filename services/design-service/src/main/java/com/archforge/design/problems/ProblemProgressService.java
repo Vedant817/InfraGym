@@ -84,6 +84,15 @@ public class ProblemProgressService {
         }
         SimulationEntity simulation = submission.getSimulationId() == null ? null
                 : simulations.findById(submission.getSimulationId()).orElse(null);
+        if (simulation == null) {
+            // The evaluation and the summary are separate topics and can arrive in either
+            // order. Scoring with no measurements would store a verdict computed from
+            // nothing, and the result's primary key would then refuse the corrected one.
+            // The summary listener calls back here once the run is measured.
+            log.debug("Submission {} is not measured yet; deferring problem scoring",
+                    submission.getId());
+            return Optional.empty();
+        }
         Evaluation evaluation = evaluations.findLatestForSubmission(submission.getId()).orElse(null);
         List<NodeMetric> nodeMetrics = submission.getSimulationId() == null ? List.of()
                 : metrics.findBySimulation(submission.getSimulationId());

@@ -57,11 +57,17 @@ function CriterionRow({ criterion }: { criterion: RubricCriterion }) {
 }
 
 export function ProblemWorkspace({ slug }: { slug: string }) {
-  const { authorization } = useSession();
+  const { authorization, username } = useSession();
   const router = useRouter();
   const load = useCallback((signal: AbortSignal) => api.problem(authorization, slug, signal), [authorization, slug]);
   const resource = useResource(load);
-  const leaderboard = useResource(useCallback((signal: AbortSignal) => api.problemLeaderboard(authorization, slug, signal), [authorization, slug]));
+  // The leaderboard endpoint answers 404 for a problem that is not published -- which is
+  // right, an unpublished proposal is not a public resource -- so the request is skipped
+  // rather than made and rendered as an error.
+  const published = resource.data?.status === "PUBLISHED";
+  const leaderboard = useResource(useCallback((signal: AbortSignal) => published
+    ? api.problemLeaderboard(authorization, slug, signal)
+    : Promise.resolve([]), [authorization, slug, published]));
   const [busy, setBusy] = useState<"start" | "review" | "submit-review" | null>(null);
   const [error, setError] = useState("");
   const [notes, setNotes] = useState("");
@@ -108,7 +114,7 @@ export function ProblemWorkspace({ slug }: { slug: string }) {
   if (resource.error) return <div className="page stack"><Failure error={resource.error} retry={resource.reload} /><Link href="/problems">← All problems</Link></div>;
   if (!problem) return null;
 
-  const isOwner = problem.authorId !== "archforge";
+  const isOwner = username != null && problem.authorId === username;
   return <div className="page stack">
     <div className="section-heading">
       <div>
@@ -132,8 +138,8 @@ export function ProblemWorkspace({ slug }: { slug: string }) {
 
     {error && <p className="notice error" role="alert">{error}</p>}
     {problem.reviewNotes && <div className="notice warning"><strong>Reviewer notes:</strong> {problem.reviewNotes}</div>}
-    {problem.status === "PUBLISHED" && (problem.myBestScore !== null || problem.mySolved) &&
-      <p className="notice success">Your best score on this problem: <strong>{problem.myBestScore}</strong>{problem.mySolved ? " · solved" : ""}</p>}
+    {problem.status === "PUBLISHED" && (problem.myBestScore != null || problem.mySolved) &&
+      <p className="notice success">Your best score on this problem: <strong>{problem.myBestScore ?? "–"}</strong>{problem.mySolved ? " · solved" : ""}</p>}
 
     <div className="problem-layout">
       <section className="panel" aria-labelledby="brief-title">
@@ -155,10 +161,11 @@ export function ProblemWorkspace({ slug }: { slug: string }) {
 
         <section className="panel" aria-labelledby="leaderboard-title">
           <div className="section-heading"><h2 id="leaderboard-title">Leaderboard</h2><span className="muted">{problem.solved} solved · {problem.attempts} runs</span></div>
-          {leaderboard.loading && <Loading>Loading the leaderboard…</Loading>}
-          {leaderboard.error && <Failure error={leaderboard.error} retry={leaderboard.reload} />}
-          {leaderboard.data?.length === 0 && <p className="muted">No scored runs yet. Be the first.</p>}
-          {!!leaderboard.data?.length && <div className="table-scroll"><table>
+          {!published && <p className="muted">The leaderboard opens when the problem is published.</p>}
+          {published && leaderboard.loading && <Loading>Loading the leaderboard…</Loading>}
+          {published && leaderboard.error && <Failure error={leaderboard.error} retry={leaderboard.reload} />}
+          {published && leaderboard.data?.length === 0 && <p className="muted">No scored runs yet. Be the first.</p>}
+          {published && !!leaderboard.data?.length && <div className="table-scroll"><table>
             <caption className="sr-only">Leaderboard for this problem</caption>
             <thead><tr><th scope="col">#</th><th scope="col">User</th><th scope="col">Best</th><th scope="col">Attempts</th><th scope="col">First solved</th></tr></thead>
             <tbody>{leaderboard.data.map((row) => <tr key={row.userId}>

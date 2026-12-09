@@ -60,6 +60,9 @@
     </dependencies>
 
     <build>
+        <!-- Same convention as every other runnable service: a stable
+             target/<artifactId>.jar so scripts and images do not chase a version. -->
+        <finalName>${project.artifactId}</finalName>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
@@ -71,8 +74,17 @@
                             <artifactId>lombok</artifactId>
                         </exclude>
                     </excludes>
-                    <classifier>exec</classifier>
                 </configuration>
+                <executions>
+                    <!-- The reactor parent disables repackage so library modules stay
+                         plain jars; a runnable service turns it back on. -->
+                    <execution>
+                        <id>repackage</id>
+                        <goals>
+                            <goal>repackage</goal>
+                        </goals>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

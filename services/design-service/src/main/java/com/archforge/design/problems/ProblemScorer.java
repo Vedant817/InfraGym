@@ -72,8 +72,10 @@ public class ProblemScorer {
                 .collect(Collectors.groupingBy(type -> type, TreeMap::new, Collectors.counting()));
 
         List<RubricOutcome> outcomes = new ArrayList<>(criteria.size());
-        int totalWeight = 0;
-        int passedWeight = 0;
+        // long, not int: a rubric is user data, and two criteria with a weight near
+        // Integer.MAX_VALUE would overflow an int sum into a negative score.
+        long totalWeight = 0;
+        long passedWeight = 0;
         boolean requiredFailed = false;
 
         for (RubricCriterion criterion : criteria) {
@@ -87,7 +89,8 @@ public class ProblemScorer {
             }
         }
 
-        int total = totalWeight == 0 ? 0 : (int) Math.round(100.0 * passedWeight / totalWeight);
+        int total = totalWeight == 0 ? 0
+                : (int) Math.round(100.0 * passedWeight / totalWeight);
         boolean passed = !requiredFailed && total >= problem.getPassingScore();
         return new ProblemScore(total, 100, passed, List.copyOf(outcomes));
     }
@@ -175,12 +178,19 @@ public class ProblemScorer {
             case "queue_depth" -> nodes.isEmpty() ? null
                     : (double) nodes.stream().mapToLong(NodeMetric::peakQueueDepth).max().orElse(0);
             case "cache_hit_rate" -> nodes.stream()
+                    // Only caches have a hit rate. A non-cache component's placeholder
+                    // (a zero or a sentinel) is not a cold cache, and a minimum that
+                    // includes it would fail a criterion for a node that has no cache.
+                    .filter(node -> node.nodeType() != null
+                            && node.nodeType().toLowerCase(Locale.ROOT).contains("cache"))
                     .filter(node -> node.avgCacheHitRate() >= 0)
                     .mapToDouble(NodeMetric::avgCacheHitRate)
                     .min().stream().boxed().findFirst().orElse(null);
             case "throughput_rps" -> simulation == null ? null
-                    : simulation.getTickMillis() > 0
-                    ? simulation.getServed() / (simulation.getTickMillis() / 1000.0)
+                    // tickMillis is one tick's length, so the run spans tickCount of them.
+                    : simulation.getTickMillis() > 0 && simulation.getTickCount() > 0
+                    ? simulation.getServed() / (simulation.getTickCount()
+                    * simulation.getTickMillis() / 1000.0)
                     : simulation.getServed();
             case "completion_rate" -> simulation == null ? null
                     : simulation.getOffered() > 0

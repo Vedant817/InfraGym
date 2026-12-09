@@ -95,7 +95,8 @@ function Editor({ initial, reload, problemId }: { initial: DesignDetail; reload:
       // Submit only a saved topology. A failed save never starts a run.
       if (dirty) await persist();
       const submission = await api.submit(authorization, design.id, {
-        scenario: String(data.get("scenario")).trim(), scenarioNotes: String(data.get("notes") ?? ""),
+        scenario: String(data.get("scenario") ?? design.scenario).trim(),
+        scenarioNotes: String(data.get("notes") ?? ""),
         sessionId: crypto.randomUUID(), problemId: problemId ?? null,
       });
       router.push(`/submissions/${encodeURIComponent(submission.id)}`);
@@ -127,7 +128,9 @@ function Editor({ initial, reload, problemId }: { initial: DesignDetail; reload:
     <SystemDesignCanvas key={canvasVersion} initialTopology={topology} disabled={!!busy} onChange={changed} onDraft={setDraft} />
     <section className="panel" aria-labelledby="run-title"><h2 id="run-title">Run this design</h2>
       <form onSubmit={submit} className="run-form">
-        <ScenarioField name="scenario" defaultValue={design.scenario} disabled={!!busy} />
+        {problemId
+          ? <p className="muted">This run uses the problem&apos;s workload: <strong>{design.scenario}</strong>.</p>
+          : <ScenarioField name="scenario" defaultValue={design.scenario} disabled={!!busy} />}
         <label>Scenario notes<textarea name="notes" rows={2} disabled={!!busy} /></label>
         <button className="primary" disabled={!!busy || draft || conflict || topology.nodes.length === 0}>{busy === "submit" ? "Saving and submitting…" : dirty ? "Save and start run" : "Start run"}</button>
       </form>

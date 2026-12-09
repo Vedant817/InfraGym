@@ -153,17 +153,33 @@ class ProblemScorerTest {
     }
 
     @Test
-    void throughputIsServedRequestsOverSimulatedSeconds() {
+    void throughputIsServedRequestsOverTheWholeSimulatedDuration() {
         ProblemEntity problem = problem(List.of(
                 new RubricCriterion("rps", "Throughput", null, 10,
                         RubricCriterion.Kind.METRIC, "throughput_rps", RubricCriterion.Operator.GTE,
-                        100, null, false)), 50);
+                        20, null, false)), 50);
 
         RubricOutcome outcome = score(problem, TWO_SERVICES,
                 simulation(500, 480, 20, 2000, true), List.of()).outcomes().get(0);
 
-        // 480 served over 2 simulated seconds.
-        assertThat(outcome.observed()).isEqualTo(240);
+        // 480 served over 10 ticks of 2000 ms: 20 simulated seconds, 24 rps.
+        assertThat(outcome.observed()).isEqualTo(24);
+        assertThat(outcome.passed()).isTrue();
+    }
+
+    @Test
+    void cacheHitRateIgnoresNodesThatAreNotCaches() {
+        ProblemEntity problem = problem(List.of(
+                new RubricCriterion("hit", "Cache hit rate", null, 10,
+                        RubricCriterion.Kind.METRIC, "cache_hit_rate", RubricCriterion.Operator.GTE,
+                        0.8, null, false)), 50);
+
+        // The service reports a zero placeholder; only the cache's 90% is a real figure.
+        RubricOutcome outcome = score(problem, TWO_SERVICES, simulation(100, 100, 0, 1000, true),
+                List.of(node("service", 10, 0, 0, 10, 0), node("cache", 10, 0, 0.9, 10, 0)))
+                .outcomes().get(0);
+
+        assertThat(outcome.observed()).isEqualTo(0.9);
         assertThat(outcome.passed()).isTrue();
     }
 

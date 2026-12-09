@@ -88,7 +88,7 @@ class ProblemEndpointTest {
 
     @Test
     void anAdministratorReviewsWithTheAdminFlag() throws Exception {
-        when(service.review(eq(problemId), any(), eq(true))).thenReturn(
+        when(service.review(eq(problemId), any(), eq("reviewer"), eq(true))).thenReturn(
                 ProblemEntity.proposal("slug", "Title", null, "statement",
                         com.archforge.design.domain.ProblemDifficulty.EASY, "[]", "normal",
                         null, "[]", 70, 0, "author", "Author"));
@@ -99,12 +99,12 @@ class ProblemEndpointTest {
                         .content("{\"decision\":\"APPROVE\",\"notes\":\"good\"}"))
                 .andExpect(status().isOk());
 
-        verify(service).review(eq(problemId), any(), eq(true));
+        verify(service).review(eq(problemId), any(), eq("reviewer"), eq(true));
     }
 
     @Test
     void aPlainUserReviewsWithoutTheAdminFlag() throws Exception {
-        when(service.review(eq(problemId), any(), eq(false)))
+        when(service.review(eq(problemId), any(), eq("alice"), eq(false)))
                 .thenThrow(new org.springframework.web.server.ResponseStatusException(
                         org.springframework.http.HttpStatus.FORBIDDEN, "reviewers only"));
 
@@ -113,7 +113,7 @@ class ProblemEndpointTest {
                         .content("{\"decision\":\"APPROVE\"}"))
                 .andExpect(status().isForbidden());
 
-        verify(service).review(eq(problemId), any(), eq(false));
+        verify(service).review(eq(problemId), any(), eq("alice"), eq(false));
     }
 
     @Test

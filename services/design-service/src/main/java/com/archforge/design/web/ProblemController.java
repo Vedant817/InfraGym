@@ -87,7 +87,7 @@ public class ProblemController {
     public ProblemDtos.ProblemDetail review(Authentication authentication,
                                            @PathVariable UUID id,
                                            @RequestBody ProblemDtos.ReviewRequest request) {
-        problems.review(id, request, isAdmin(authentication));
+        problems.review(id, request, authentication.getName(), isAdmin(authentication));
         return problems.get(id.toString(), authentication.getName(), isAdmin(authentication));
     }
 
