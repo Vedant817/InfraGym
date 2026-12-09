@@ -66,10 +66,11 @@ compose network:
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 20 (host port) | 848 | 0% | 50 ms | 22 ms | 18 ms |
 | 100 (in network) | 4244 | 0% | 129 ms | 43 ms | 33 ms |
+| 150 (in network) | 6262 | 0% | 101 ms | 65 ms | 111 ms |
 | 250 (in network) | 9082 | 0% | 1.47 s | 864 ms | 597 ms |
 | 250 (after batching counts) | 10186 | 0% | 670 ms | 460 ms | 314 ms |
 
-All k6 thresholds passed at 20 and 100 VUs. At 250 VUs the platform
+All k6 thresholds passed at 20, 100 and 150 VUs (150: 6262 requests, overall p95 113 ms). At 250 VUs the platform
 served every request with zero failures but crossed the 250 ms p95 target:
 this single Docker VM (1.85 GiB, shared with twelve containers) saturates
 somewhere between 100 and 250 concurrent readers. The catalog was the worst
