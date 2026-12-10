@@ -173,3 +173,65 @@ messages that took 5 ms to publish). Matching the formulas above would need
 stochastic arrivals or service times -- a different model class -- not a
 correction to this one, so the benchmark now pins the defining property
 (latency independent of utilisation) as a regression guard.
+
+## 5. Telemetry aggregation: exact percentiles against a log-bucketed sketch
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/telemetry-aggregator -am \
+  -Dtest=PercentileSketchBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`PercentileSketchBenchmarkTest` generates 1 000 000 latency samples from four
+seeded shapes (uniform 10-1000 ms, lognormal median 40 ms, an 80/20 bimodal mix
+around 20 and 400 ms, and Pareto alpha = 1.5 -- finite mean, infinite variance),
+then for each compares the exact nearest-rank p50/p95/p99 from the production
+`Distribution` with a DDSketch-style sketch: bucket `i = ceil(log(v)/log(gamma))`,
+`gamma = 1.01` (231 buckets per decade), value reported as the bucket's geometric
+midpoint `gamma^(i-0.5)`, quantile by the same nearest-rank walk over sorted
+buckets. Memory is charged as the research matrix states it: 8 bytes per retained
+sample, 16 bytes per non-empty bucket (8 value + 8 count). Container overhead is
+ignored on both sides.
+
+| distribution | p50 exact | p50 sketch | err | p95 exact | p95 sketch | err | p99 exact | p99 sketch | err | buckets | exact | sketch | ratio |
+| --- | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: |
+| uniform | 505.041 | 504.684 | -0.07% | 950.267 | 954.085 | +0.40% | 990.000 | 992.825 | +0.29% | 464 | 7.6 MiB | 7.3 KiB | 1078x |
+| lognormal | 40.033 | 39.909 | -0.31% | 175.650 | 175.774 | +0.07% | 324.521 | 325.746 | +0.38% | 763 | 7.6 MiB | 11.9 KiB | 655x |
+| bimodal | 21.319 | 21.322 | +0.01% | 489.538 | 489.841 | +0.06% | 654.928 | 653.695 | -0.19% | 432 | 7.6 MiB | 6.8 KiB | 1157x |
+| pareto(1.5) | 7.938 | 7.962 | +0.29% | 36.909 | 36.855 | -0.15% | 107.639 | 107.946 | +0.28% | 683 | 7.6 MiB | 10.7 KiB | 732x |
+
+At a million samples the sketch clears both halves of the matrix criterion on
+every distribution: p99 error at most 0.38% (guarantee 0.50%) and 655-1157x less
+memory.
+
+The same test then measures the counts production actually computes over -- 10
+samples per (node, metric) per 10-tick window (one sample per tick), and the
+whole-run roll-up, which `SampleWindow.mergeInto` caps at 2 000:
+
+| distribution | n | exact | buckets | sketch | ratio |
+| --- | --: | --: | --: | --: | --: |
+| uniform | 10 | 80 B | 10 | 160 B | 0.50x |
+| uniform | 2 000 | 16 000 B | 343 | 5 488 B | 2.92x |
+| lognormal | 10 | 80 B | 10 | 160 B | 0.50x |
+| lognormal | 2 000 | 16 000 B | 419 | 6 704 B | 2.39x |
+| bimodal | 10 | 80 B | 10 | 160 B | 0.50x |
+| bimodal | 2 000 | 16 000 B | 232 | 3 712 B | 4.31x |
+| pareto(1.5) | 10 | 80 B | 9 | 144 B | 0.56x |
+| pareto(1.5) | 2 000 | 16 000 B | 275 | 4 400 B | 3.64x |
+
+**Reading.** Sketch memory is set by the value span, not the sample count:
+roughly `16 * 231 * decades` bytes at gamma = 1.01 against `8n` for exact
+samples, so 5x needs thousands of samples. A window has ten, where the sketch is
+2x larger (one bucket per sample, but 16 bytes per bucket against 8 per sample);
+at the 2 000-sample cap the best measured ratio is 4.31x, still under 5x. Where
+production keeps samples: one `SampleWindow` per (node, metric, window) and
+`RunAggregation.history` for the whole run, with the engine bounded at 500 nodes
+x 9 metrics and 2 000 000 samples per run -- but every percentile is computed
+over at most 2 000 samples per series, because that is where the roll-up caps.
+
+**Decision: KEEP.** The sketch is the right tool at stream scale, not at this
+fold's scale, and exactness is a contract: the engine and the aggregator share
+`Distribution` so their p99s cannot disagree, and the telemetry tests assert
+exact values. The sketch would need its own tests weakened to land, for a memory
+win that does not exist at the real sample counts.

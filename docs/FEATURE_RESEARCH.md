@@ -357,9 +357,16 @@ certain of are marked **(verify)**; no URLs were invented.
   accuracy 0.01); measure relative error at p50/p95/p99 and heap retained per
   run. Criterion: p99 relative error under 1% for either sketch and at least 5x
   less retained memory than the sample list; then it is a REPLACE.
-- **Decision: EVALUATE** -- exact percentiles are the right semantics but the
-  truncation cap makes the tail approximate without saying so; a sketch with a
-  stated guarantee would be more honest and cheaper.
+- **Decision: KEEP** -- benchmarked (`PercentileSketchBenchmarkTest`; full table
+  in `docs/BENCHMARKS.md` 5). At 1 000 000 samples a log-bucketed sketch
+  (gamma = 1.01) does clear the criterion: p99 error at most 0.38% and 655-1157x
+  less memory across uniform, lognormal, bimodal and Pareto. But sketch memory
+  tracks the value span, not the sample count: a window holds 10 samples per
+  series, where the sketch is 2x *larger*, and even at the 2 000-sample roll-up
+  cap the best measured ratio is 4.31x, under the 5x bar. Exactness is also a
+  contract -- the engine and aggregator share `Distribution`, and the telemetry
+  tests assert exact values. Revisit only if percentiles move to a stream-scale
+  setting where samples per sketch are in the tens of thousands.
 
 ### 4.3 Whole-run summary and accounting
 - **Where:** `services/telemetry-aggregator` -- `AggregatePublisher`;
