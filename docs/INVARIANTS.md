@@ -12,7 +12,7 @@ it but the code's intention.
 | 3 | A token signed with another secret, or expired, is rejected | `JwtCodecTest` | example |
 | 4 | The leaderboard fold never lowers a best score, always counts an attempt, and never moves the first-solve time | `LeaderboardEntryPropertyTest` | **proven** (3000 steps) |
 | 5 | Concurrent compare-and-set writes to one canvas have exactly one winner and a final revision of 2 | `ConditionalTopologyWriteTest.concurrentConditionalWritesHaveExactlyOneWinner` | **proven** against real MongoDB |
-| 6 | A submission's status never moves backwards and a terminal status is final | `SubmissionEntity.transitionTo`; `LifecyclePersistenceTest` | example |
+| 6 | A submission's status never moves backwards and a terminal status is final | `SubmissionStatusPropertyTest` | **proven** (50 x 50 generated transitions) |
 | 7 | A run's accounting reconciles: offered = served + failed + queued | `SimulationEntity.reconciles`; `LifecyclePersistenceTest` | example |
 | 8 | An evaluation that arrives before the simulation summary cannot store a score computed from nothing | `ProblemProgressPersistenceTest.anEvaluationThatArrivesBeforeTheSummaryIsNotScored` | **proven** -- the evaluation-first order stores nothing, then scores once measurements exist |
 | 9 | A stored session is a Bearer token and nothing else | `defects.test.mjs` | example |
