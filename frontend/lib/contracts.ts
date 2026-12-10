@@ -275,8 +275,17 @@ export interface GlobalLeaderboardRow {
 
 export interface CatalogStats { published: number; inReview: number; draft: number }
 
+/** One link on a profile. */
+export interface ProfileLink { label: string | null; url: string }
+
 /** The signed-in account, as the design service reports it. */
-export interface AuthUser { username: string; displayName: string | null; role: string }
+export interface AuthUser {
+  username: string;
+  displayName: string | null;
+  role: string;
+  bio?: string | null;
+  links?: ProfileLink[];
+}
 
 /** A user's standing on one problem. */
 export interface ProfileBest {

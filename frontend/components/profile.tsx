@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { date } from "@/lib/format";
 import { useResource } from "@/lib/use-resource";
 import { Empty, Failure, Loading } from "./resource-state";
+import { ProfileEditor } from "./profile-editor";
 import { useSession } from "./session-provider";
 
 /**
@@ -39,6 +40,7 @@ export function Profile() {
         </dl>
       </section>
 
+      <ProfileEditor />
       <section className="panel" aria-labelledby="best-title">
         <h2 id="best-title">Best score per problem</h2>
         {resource.data.best.length === 0 && <Empty>No scored problem runs yet. Solve one and this fills in.</Empty>}

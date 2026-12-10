@@ -1,4 +1,4 @@
-import type { AuthSession, AuthUser, ProblemDiscussionPost, CatalogStats, CreateDesignRequest, DesignDetail, DesignSummary, Evaluation, GlobalLeaderboardRow, LatencyWindow, LeaderboardRow, Measurements, ProblemDetail, ProblemProposalRequest, ProblemSummary, Profile, SaveTopologyRequest, ScenarioOption, Submission, SubmissionDetail, SubmitRequest } from "./contracts";
+import type { AuthSession, AuthUser, ProfileLink, ProblemDiscussionPost, CatalogStats, CreateDesignRequest, DesignDetail, DesignSummary, Evaluation, GlobalLeaderboardRow, LatencyWindow, LeaderboardRow, Measurements, ProblemDetail, ProblemProposalRequest, ProblemSummary, Profile, SaveTopologyRequest, ScenarioOption, Submission, SubmissionDetail, SubmitRequest } from "./contracts";
 import { endSession } from "./session-store.ts";
 
 export class ApiError extends Error {
@@ -73,6 +73,7 @@ export const api = {
   login: (username: string, password: string) => request<AuthSession>(null, "/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
   register: (username: string, password: string, displayName: string) => request<AuthSession>(null, "/auth/register", { method: "POST", body: JSON.stringify({ username, password, displayName: displayName || null }) }),
   me: (auth: string, signal?: AbortSignal) => request<AuthUser>(auth, "/auth/me", { signal }),
+  updateProfile: (auth: string, bio: string, links: ProfileLink[]) => request<AuthUser>(auth, "/auth/me", { method: "PUT", body: JSON.stringify({ bio, links }) }),
   scenarios: (auth: string, signal?: AbortSignal) => request<ScenarioOption[]>(auth, "/designs/scenarios", { signal }),
   designs: (auth: string, signal?: AbortSignal) => request<DesignSummary[]>(auth, "/designs", { signal }),
   design: (auth: string, designId: string, signal?: AbortSignal) => request<DesignDetail>(auth, `/designs/${id(designId)}`, { signal }),
