@@ -175,3 +175,9 @@ the practice is finished.
 So P0 and P1 are complete, and P2-P4 are partial in the ways above. The
 deterministic score cannot vary by construction; what remains is labelled human
 data to check the judge against -- none was invented.
+
+## Update (after `c853483` and `4019b0d`)
+
+- #2 per-criterion structured scoring is implemented, and the per-criterion spread is now exposed by the design service (`NarrativeSpreadView.criteria`).
+- #3 decoding is pinned: temperature defaults to 0 and a fixed seed (42) is sent where the provider supports it; both are configurable and recorded in the provenance. OpenAI-compatible providers accept the seed but do not guarantee determinism.
+- #6 kappa remains a utility waiting for human-labelled data, which does not exist yet.
