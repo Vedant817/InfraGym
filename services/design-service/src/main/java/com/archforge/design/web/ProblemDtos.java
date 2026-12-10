@@ -160,6 +160,8 @@ public final class ProblemDtos {
             java.util.List<ProfileRun> recentRuns,
             int currentStreak,
             int longestStreak,
-            int activeDays) {
+            int activeDays,
+            /** ISO dates of the days with a scored run, oldest first, for the calendar. */
+            java.util.List<String> activeDayDates) {
     }
 }

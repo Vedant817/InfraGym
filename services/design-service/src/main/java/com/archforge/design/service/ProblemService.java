@@ -323,12 +323,14 @@ public class ProblemService {
                             result.getTotalScore(), result.isPassed(), result.getCreatedAt());
                 })
                 .toList();
-        var streak = com.archforge.design.problems.StreakCalculator.of(
-                results.activeDays(userId).stream().map(java.sql.Date::toLocalDate).toList(),
+        var activeDays = results.activeDays(userId).stream()
+                .map(java.sql.Date::toLocalDate).sorted().toList();
+        var streak = com.archforge.design.problems.StreakCalculator.of(activeDays,
                 java.time.LocalDate.now(java.time.ZoneOffset.UTC));
         return new ProblemDtos.ProfileView(userId, solved, entries.size(), totalScore,
                 results.countByUserId(userId), best, runs,
-                streak.current(), streak.longest(), streak.activeDays());
+                streak.current(), streak.longest(), streak.activeDays(),
+                activeDays.stream().map(java.time.LocalDate::toString).toList());
     }
 
     // ------------------------------------------------------------------ saved lists
