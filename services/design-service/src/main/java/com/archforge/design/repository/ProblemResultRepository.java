@@ -41,4 +41,12 @@ public interface ProblemResultRepository extends JpaRepository<ProblemResultEnti
     java.util.List<Object[]> countsByProblemIds(
             @org.springframework.data.repository.query.Param("problemIds")
             java.util.Collection<UUID> problemIds);
+
+    /**
+     * The distinct days a user had a scored run, for the profile streak.
+     * Native because casting an instant to a date is not portable in JPQL.
+     */
+    @org.springframework.data.jpa.repository.Query(value = "SELECT DISTINCT CAST(created_at AS date) FROM problem_results WHERE user_id = :userId", nativeQuery = true)
+    java.util.List<java.sql.Date> activeDays(
+            @org.springframework.data.repository.query.Param("userId") String userId);
 }

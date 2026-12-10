@@ -157,6 +157,9 @@ public final class ProblemDtos {
             long totalScore,
             long runs,
             java.util.List<ProfileBest> best,
-            java.util.List<ProfileRun> recentRuns) {
+            java.util.List<ProfileRun> recentRuns,
+            int currentStreak,
+            int longestStreak,
+            int activeDays) {
     }
 }
