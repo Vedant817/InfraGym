@@ -183,6 +183,13 @@ public final class Dtos {
      * as a complete batch ({@code attemptedSamples == sampleCount}, {@code failedSamples
      * == 0}) rather than as unknown, because every sample that voted must have been
      * attempted -- the alternative would show old stable runs as if they had lost samples.
+     *
+     * <p>{@code criteria} is the same disagreement broken down by rubric criterion, one
+     * entry per criterion that was voted on. It is never null: a spread stored before the
+     * rubric existed has no criteria key at all, and that reads as an empty list -- "no
+     * per-criterion detail was recorded" is a fact the page can render, while null would
+     * be indistinguishable from the spread itself being absent, which is the signal for
+     * "stable".
      */
     public record NarrativeSpreadView(
             int sampleCount,
@@ -191,7 +198,34 @@ public final class Dtos {
             String minVerdict,
             String maxVerdict,
             int attemptedSamples,
+            int failedSamples,
+            List<CriterionSpreadView> criteria) {
+
+        public NarrativeSpreadView {
+            distinctVerdicts = distinctVerdicts == null ? List.of() : List.copyOf(distinctVerdicts);
+            criteria = criteria == null ? List.of() : List.copyOf(criteria);
+        }
+    }
+
+    /**
+     * One rubric criterion's part of the spread.
+     *
+     * <p>The holistic spread says the judge disagreed; this says where. {@code keptBand} is
+     * the majority, ties to the worse band, and is null when no sample gave a usable band;
+     * {@code sampleCount} and {@code failedSamples} are this criterion's own votes and
+     * non-votes, so a criterion every sample skipped stays distinguishable from one every
+     * sample agreed on.
+     */
+    public record CriterionSpreadView(
+            String criterion,
+            String keptBand,
+            List<String> distinctBands,
+            int sampleCount,
             int failedSamples) {
+
+        public CriterionSpreadView {
+            distinctBands = distinctBands == null ? List.of() : List.copyOf(distinctBands);
+        }
     }
 
     /** The component limiting the run, with the measurement that proves it. */

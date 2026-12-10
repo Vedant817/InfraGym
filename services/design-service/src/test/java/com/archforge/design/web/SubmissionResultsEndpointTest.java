@@ -269,7 +269,9 @@ class SubmissionResultsEndpointTest {
         var submission = submissionWith(SubmissionStatus.COMPLETED, simulationId);
         owned(submission);
         var spread = new ArchitectureEvaluationEvent.NarrativeSpread(3, "needs work",
-                List.of("needs work", "at risk"), "needs work", "at risk", 4, 1);
+                List.of("needs work", "at risk"), "needs work", "at risk", 4, 1,
+                List.of(new ArchitectureEvaluationEvent.CriterionSpread("capacity",
+                        "needs work", List.of("sound", "needs work"), 3, 1)));
         var evaluation = new Evaluation(UUID.randomUUID(), submissionId, simulationId, 82, "sound",
                 "Measured result", List.of(), List.of(), List.of(), List.of(), List.of(),
                 List.of(), List.of(), "gpt-test", "1", Map.of(), spread, 12, 0, 0, false,
@@ -280,7 +282,32 @@ class SubmissionResultsEndpointTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.narrativeSpread.sampleCount").value(3))
                 .andExpect(jsonPath("$.narrativeSpread.attemptedSamples").value(4))
-                .andExpect(jsonPath("$.narrativeSpread.failedSamples").value(1));
+                .andExpect(jsonPath("$.narrativeSpread.failedSamples").value(1))
+                .andExpect(jsonPath("$.narrativeSpread.criteria[0].criterion").value("capacity"))
+                .andExpect(jsonPath("$.narrativeSpread.criteria[0].keptBand").value("needs work"))
+                .andExpect(jsonPath("$.narrativeSpread.criteria[0].sampleCount").value(3))
+                .andExpect(jsonPath("$.narrativeSpread.criteria[0].failedSamples").value(1));
+    }
+
+    @Test
+    void aSpreadWithoutCriteriaStillReportsAnEmptyList() throws Exception {
+        // A spread stored before the rubric existed has no criteria key. The API must answer
+        // [] rather than null: null is what the page reads as "no spread at all", i.e. stable.
+        UUID simulationId = UUID.randomUUID();
+        var submission = submissionWith(SubmissionStatus.COMPLETED, simulationId);
+        owned(submission);
+        var spread = new ArchitectureEvaluationEvent.NarrativeSpread(3, "needs work",
+                List.of("needs work", "at risk"), "needs work", "at risk", 3, 0);
+        var evaluation = new Evaluation(UUID.randomUUID(), submissionId, simulationId, 82, "sound",
+                "Measured result", List.of(), List.of(), List.of(), List.of(), List.of(),
+                List.of(), List.of(), "gpt-test", "1", Map.of(), spread, 12, 0, 0, false,
+                null, Instant.now());
+        when(evaluations.findLatestForSubmission(submissionId)).thenReturn(Optional.of(evaluation));
+
+        mvc.perform(get("/api/v1/submissions/{id}/evaluation", submissionId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.narrativeSpread.criteria").isArray())
+                .andExpect(jsonPath("$.narrativeSpread.criteria").isEmpty());
     }
 
     @Test

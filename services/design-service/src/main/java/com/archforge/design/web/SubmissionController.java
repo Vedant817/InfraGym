@@ -312,7 +312,15 @@ public class SubmissionController {
             ArchitectureEvaluationEvent.NarrativeSpread spread) {
         return spread == null ? null : new Dtos.NarrativeSpreadView(spread.sampleCount(),
                 spread.keptVerdict(), spread.distinctVerdicts(), spread.minVerdict(),
-                spread.maxVerdict(), spread.attemptedSamples(), spread.failedSamples());
+                spread.maxVerdict(), spread.attemptedSamples(), spread.failedSamples(),
+                // The contract's own criteria, in the same order. Its canonical constructor
+                // already turns a missing key into an empty list, so an old stored spread
+                // reaches the DTO as "no criteria" rather than as null.
+                spread.criteria().stream()
+                        .map(criterion -> new Dtos.CriterionSpreadView(criterion.criterion(),
+                                criterion.keptBand(), criterion.distinctBands(),
+                                criterion.sampleCount(), criterion.failedSamples()))
+                        .toList());
     }
 
     /**

@@ -214,6 +214,15 @@ class LifecyclePersistenceTest {
                         ArchitectureEvaluationEvent.NarrativeSpread::attemptedSamples,
                         ArchitectureEvaluationEvent.NarrativeSpread::failedSamples)
                 .containsExactly("needs work", "at risk", 4, 1);
+        assertThat(first.narrativeSpread().criteria())
+                .as("the per-criterion detail is part of the spread, not dropped by the jsonb round trip")
+                .extracting(ArchitectureEvaluationEvent.CriterionSpread::criterion,
+                        ArchitectureEvaluationEvent.CriterionSpread::keptBand,
+                        ArchitectureEvaluationEvent.CriterionSpread::sampleCount,
+                        ArchitectureEvaluationEvent.CriterionSpread::failedSamples)
+                .containsExactly(tuple("capacity", "needs work", 3, 1));
+        assertThat(first.narrativeSpread().criteria().getFirst().distinctBands())
+                .containsExactly("sound", "needs work");
 
         // Redelivery replaces the row rather than accumulating: the second message's
         // provenance is the one that describes the stored score.
@@ -256,6 +265,11 @@ class LifecyclePersistenceTest {
                         ArchitectureEvaluationEvent.NarrativeSpread::attemptedSamples,
                         ArchitectureEvaluationEvent.NarrativeSpread::failedSamples)
                 .containsExactly(3, 3, 0);
+        assertThat(stored.narrativeSpread().criteria())
+                .as("a spread written before the rubric has no criteria key reads as an empty "
+                        + "list, never null")
+                .isNotNull()
+                .isEmpty();
     }
 
     private ArchitectureEvaluationEvent evaluationEvent(UUID evaluationId, String simulationId,
@@ -268,7 +282,9 @@ class LifecyclePersistenceTest {
                 List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), "gpt-test",
                 12, 0, 0, false, null, evaluatedAt, promptVersion, parameters,
                 new ArchitectureEvaluationEvent.NarrativeSpread(3, "needs work",
-                        List.of("needs work", "at risk"), "needs work", "at risk", 4, 1));
+                        List.of("needs work", "at risk"), "needs work", "at risk", 4, 1,
+                        List.of(new ArchitectureEvaluationEvent.CriterionSpread("capacity",
+                                "needs work", List.of("sound", "needs work"), 3, 1))));
     }
 
     @Test
