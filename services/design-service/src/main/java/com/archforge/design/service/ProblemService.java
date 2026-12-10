@@ -364,6 +364,40 @@ public class ProblemService {
                 .toList();
     }
 
+    // ------------------------------------------------------------------ community tags
+
+    /**
+     * Adds a community tag to a published problem and returns the whole list.
+     *
+     * Any signed-in user may tag: tags are how the next person finds the problem,
+     * and a published problem's brief is frozen but its discovery metadata is not.
+     * The row is locked so two people adding tags at once cannot lose one, and a
+     * tag that is already there (in any casing) is a no-op rather than a duplicate.
+     */
+    @Transactional
+    public List<String> addTag(UUID problemId, String tag) {
+        ProblemEntity problem = problems.findByIdForUpdate(problemId)
+                .filter(candidate -> candidate.getStatus().isPublic())
+                .orElseThrow(ProblemService::notFound);
+        String clean = tag == null ? "" : tag.trim().replaceAll("\s+", " ");
+        if (clean.isEmpty() || clean.length() > 40) {
+            throw badRequest("A tag is 1-40 characters");
+        }
+        if (!clean.matches("[A-Za-z0-9][A-Za-z0-9 _-]*")) {
+            throw badRequest("Tags are letters, digits, spaces, '_' or '-'");
+        }
+        List<String> current = new ArrayList<>(readTags(problem.getTags()));
+        if (current.stream().noneMatch(existing -> existing.equalsIgnoreCase(clean))) {
+            if (current.size() >= MAX_TAGS) {
+                throw badRequest("A problem has at most " + MAX_TAGS + " tags");
+            }
+            current.add(clean);
+        }
+        problem.replaceTags(writeTags(current));
+        problems.save(problem);
+        return current;
+    }
+
     // ------------------------------------------------------------------ discussions
 
     /** Posts to a published problem's discussion. */

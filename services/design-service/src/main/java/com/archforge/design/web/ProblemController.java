@@ -87,6 +87,13 @@ public class ProblemController {
                 request == null ? null : request.body()));
     }
 
+    /** Adds a community tag to a published problem; returns the full list. */
+    @PostMapping("/problems/{id}/tags")
+    public List<String> addTag(@PathVariable UUID id,
+                               @RequestBody ProblemDtos.AddTagRequest request) {
+        return problems.addTag(id, request == null ? null : request.tag());
+    }
+
     /**
      * Another user's public standing: best score per problem and recent scored runs.
      *

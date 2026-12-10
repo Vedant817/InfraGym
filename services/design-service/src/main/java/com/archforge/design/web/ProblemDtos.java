@@ -123,6 +123,10 @@ public final class ProblemDtos {
     public record CreatePostRequest(String body) {
     }
 
+    /** A tag a user wants to add to a problem. */
+    public record AddTagRequest(String tag) {
+    }
+
     /** Aggregate counts for the catalog header. */
     public record CatalogStats(long published, long inReview, long draft) {
     }

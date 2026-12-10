@@ -227,6 +227,16 @@ public class ProblemEntity {
         return authorId != null && authorId.equals(candidate);
     }
 
+    /**
+     * Replaces the tag list.
+     *
+     * Allowed after publication, unlike a rewrite: tags are discovery metadata, not
+     * part of the brief a run was scored against. The caller validates and dedupes.
+     */
+    public void replaceTags(String tagsJson) {
+        this.tags = tagsJson == null ? "[]" : tagsJson;
+    }
+
     @PrePersist
     void onInsert() {
         Instant now = Instant.now();

@@ -15,6 +15,7 @@ export function allowedRoute(parts: string[], method: string): boolean {
       if (child === "leaderboard") return method === "GET";
       if (child === "save") return method === "POST" || method === "DELETE";
       if (child === "discussion") return method === "GET" || method === "POST";
+      if (child === "tags") return method === "POST";
       return method === "POST" && (child === "submit-review" || child === "review" || child === "archive");
     }
     return false;
