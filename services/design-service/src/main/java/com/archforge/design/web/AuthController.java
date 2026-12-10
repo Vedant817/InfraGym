@@ -53,7 +53,7 @@ public class AuthController {
     }
 
     @GetMapping("/me")
-    public AuthDtos.UserView me(Authentication authentication) {
+    public AuthDtos.ProfileDetails me(Authentication authentication) {
         String role = authentication.getAuthorities().stream()
                 .map(authority -> authority.getAuthority())
                 .filter(authority -> authority.startsWith("ROLE_"))

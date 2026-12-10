@@ -30,4 +30,9 @@ public final class AuthDtos {
     /** A profile update: both fields replace what is stored. */
     public record UpdateProfileRequest(String bio, java.util.List<LinkView> links) {
     }
+
+    /** The caller's own account including the public profile fields. */
+    public record ProfileDetails(String username, String displayName, String role,
+                                 String bio, java.util.List<LinkView> links) {
+    }
 }

@@ -210,13 +210,26 @@ public class AuthService {
 
     /** Reads a caller's own account from their authenticated name. */
     @Transactional(readOnly = true)
-    public AuthDtos.UserView profile(String username, String role) {
+    public AuthDtos.ProfileDetails profile(String username, String role) {
         UserEntity user = users.findByUsernameKey(UserEntity.key(username)).orElse(null);
         if (user == null) {
             // A Basic credential need not be a registered account.
-            return new AuthDtos.UserView(username, username, role);
+            return new AuthDtos.ProfileDetails(username, username, role, null, java.util.List.of());
         }
-        return new AuthDtos.UserView(user.getUsername(), user.getDisplayName(), role);
+        return new AuthDtos.ProfileDetails(user.getUsername(), user.getDisplayName(), role,
+                user.getBio(), readLinks(user.getLinks()));
+    }
+
+    /** Stored links JSON back to the wire shape; an unreadable entry is no links. */
+    private static java.util.List<AuthDtos.LinkView> readLinks(String json) {
+        if (json == null || json.isBlank()) {
+            return java.util.List.of();
+        }
+        try {
+            return java.util.List.of(JSON.readValue(json, AuthDtos.LinkView[].class));
+        } catch (Exception e) {
+            return java.util.List.of();
+        }
     }
 
     private void requireConfigured() {
