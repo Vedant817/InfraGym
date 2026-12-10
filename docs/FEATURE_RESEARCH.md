@@ -416,7 +416,12 @@ certain of are marked **(verify)**; no URLs were invented.
   correlation above 0.9 for every single-parameter perturbation; a lower value
   means the weight is doing more than its evidence supports.
 - **Decision: KEEP** -- arithmetic is the strongest consistency measure
-  available; the weights deserve the EVALUATE sweep, not the mechanism.
+  available; the weights deserve the EVALUATE sweep, not the mechanism. The
+  sweep is now measured (`DeterministicEvaluatorSensitivityTest`; full table in
+  `docs/BENCHMARKS.md` 7): across 47 designs every parameter keeps Spearman rho
+  above 0.9 at +/-20% (lowest 0.951, `p99LatencyMs`), so no weight is
+  over-sensitive enough to revisit. `incompleteTracePenalty` is declared but
+  never read, so its 1.000 is vacuous -- wire it in or remove it.
 
 ### 5.2 LLM narrative judge and self-consistency
 - **Where:** `services/ai-evaluator` -- `ArchitectureEvaluationService`,

@@ -300,3 +300,56 @@ this stub cannot, by construction.
 documented majority, and the agreement arithmetic matches independently
 computed kappa to 1e-9 (weighted 25/27 exactly). The remaining calibration work
 is external: a real judge's flip rate and human labels.
+
+## 7. Deterministic evaluator: threshold and weight sensitivity
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/ai-evaluator -am \
+  -Dtest=DeterministicEvaluatorSensitivityTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`DeterministicEvaluatorSensitivityTest` scores a corpus of 47 distinct designs
+(built from `Summaries`, spanning healthy, saturated, error-heavy, backlogged,
+cache-failing, structurally weak, trace-incomplete and mixed runs, with several
+designs deliberately near each threshold), then moves one component of
+`Thresholds` at a time by +/-20% and compares the perturbed ordering with the
+default one. The statistic is Spearman's rho with average ranks for ties (the
+score is an integer, so ties are normal and must not be broken by corpus order),
+and a design counts as a band crossing when its score moves between the verdict
+bands strong (>= 85), sound (>= 70), needs work (>= 50) and at risk. Defaults:
+p99 250 ms, error 1%, weights 35/30/18/35, backlog ratio 0.20, queue alert 100,
+trace cap 60, trace penalty 15.
+
+| parameter | rho -20% | rho +20% | bands -20% | bands +20% |
+| --- | --: | --: | --: | --: |
+| p99LatencyMs | 0.951 | 0.970 | 4 | 6 |
+| peakErrorRate | 0.988 | 0.993 | 0 | 1 |
+| latencyWeight | 0.991 | 0.995 | 3 | 2 |
+| errorWeight | 0.999 | 0.992 | 0 | 2 |
+| saturationWeight | 0.997 | 0.997 | 2 | 1 |
+| backlogWeight | 0.988 | 0.993 | 5 | 1 |
+| backlogSaturatingRatio | 0.997 | 0.996 | 1 | 1 |
+| queueDepthAlert | 0.989 | 0.989 | 0 | 0 |
+| incompleteTraceCap | 1.000 | 0.991 | 3 | 1 |
+| incompleteTracePenalty | 1.000 | 1.000 | 0 | 0 |
+
+**Reading.** Every parameter clears the matrix's 0.9 bar in both directions.
+The least stable is `p99LatencyMs` (0.951 at 200 ms, 0.970 at 300 ms), and it
+also produces the most band crossings: the 250 ms target is the one number the
+ranking leans on hardest, because latency is the only penalty that applies per
+component without a cap below twice the target. The weights themselves are far
+from sensitive -- `latencyWeight` 0.991/0.995 and `backlogWeight` 0.988/0.993 --
+so there is no evidence for retuning any of them. `queueDepthAlert` reorders
+near-ties (0.989) but crosses no band: its fixed 8-point penalty is too small to
+move a design across a boundary on its own. `incompleteTracePenalty` scores a
+flat 1.000 because nothing in `DeterministicEvaluator` reads it -- it is declared
+configuration with no effect, so the perfect correlation is vacuous rather than
+evidence that 15 is a good value. Wire it into the cap arithmetic or remove it
+before counting it as calibrated.
+
+**Decision: KEEP.** No threshold or weight is over-sensitive under the
+matrix's criterion, so the production defaults stay as they are. The sweep is
+now a regression guard: a future weight change that makes the ranking depend on
+one number will fail the test with the parameter's name.
