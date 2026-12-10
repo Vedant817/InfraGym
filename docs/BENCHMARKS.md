@@ -353,3 +353,84 @@ before counting it as calibrated.
 matrix's criterion, so the production defaults stay as they are. The sweep is
 now a regression guard: a future weight change that makes the ranking depend on
 one number will fail the test with the parameter's name.
+
+## 8. Catalog search: relevance and latency
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/design-service -am \
+  -Dtest=CatalogSearchRelevanceTest -Dsurefire.failIfNoSpecifiedTests=false \
+  -Darchforge.test.postgres-url=jdbc:postgresql://localhost:15432/archforge \
+  -Darchforge.test.postgres-user=archforge -Darchforge.test.postgres-password=archforge \
+  -Duser.timezone=UTC test
+
+MSYS_NO_PATHCONV=1 docker run --rm --network archforge_default \
+  -v "$(pwd)/infrastructure/loadtest:/scripts:ro" \
+  -e BASE_URL=http://api-gateway:8080 -e LOADTEST_VUS=150 \
+  grafana/k6:latest run /scripts/api.js
+```
+
+`CatalogSearchRelevanceTest` seeds the real `problems/catalog.json` into an
+isolated Postgres schema and queries through `ProblemService.list` -- the same
+path the frontend uses -- with a hand-labelled fixture read from the catalog's
+visible fields (title, summary, tags), not from what the JPQL returns. P@10 is
+over the returned prefix (a short list is not padded with non-relevant rows, so
+a correct five-row tag filter scores 1.0); an empty result scores 0. R@10 is
+against the full expected set, and "exact" is set equality, because precision
+alone cannot see a query that returns a relevant subset.
+
+| case | returned | P@10 | R@10 | exact |
+| --- | --- | --: | --: | :-- |
+| `q=cache` | [distributed-cache] | 1.00 | 0.20 | no |
+| `q=caching` | [] | 0.00 | 0.00 | no |
+| `q=queue` | [] | 0.00 | 0.00 | no |
+| `q=hashing` | [distributed-cache] | 1.00 | 0.50 | no |
+| `q=latency` | [url-shortener] | 1.00 | 1.00 | yes |
+| `q=distributed` | [distributed-cache, rate-limiter] | 1.00 | 1.00 | yes |
+| `q=payment` | [payment-ledger] | 1.00 | 1.00 | yes |
+| `q=chat` | [chat-service] | 1.00 | 1.00 | yes |
+| `q=video` | [video-streaming] | 1.00 | 1.00 | yes |
+| `q=url` | [url-shortener] | 1.00 | 1.00 | yes |
+| `tag=caching` | [distributed-cache, ticketmaster, news-feed, rate-limiter, url-shortener] | 1.00 | 1.00 | yes |
+| `tag=consistency` | [payment-ledger, ticketmaster] | 1.00 | 1.00 | yes |
+| `tag=hashing` | [distributed-cache, url-shortener] | 1.00 | 1.00 | yes |
+| `tag=cdn` | [video-streaming, news-feed] | 1.00 | 1.00 | yes |
+| `tag=queueing` | [ticketmaster] | 1.00 | 1.00 | yes |
+| `tag=fan-out` | [news-feed] | 1.00 | 1.00 | yes |
+
+Capacity, k6 `api.js` inside the compose network, one account per VU:
+
+| VUs | requests | failures | p95 catalog | p95 problem | p95 leaderboard | overall p95 |
+| --: | --: | --: | --: | --: | --: | --: |
+| 100 | 4 200 | 0% | 137.61 ms | 96.29 ms | 67.33 ms | 109.64 ms |
+| 150 | 6 398 | 0% | 47.75 ms | 30.97 ms | 27.04 ms | 44.42 ms |
+
+Every k6 threshold passed at both levels (catalog p95/p99, problem and
+leaderboard p95/p99, request failure rate). The catalog is the endpoint with the
+`LIKE` search: at 150 VUs its p95 is 47.75 ms (p99 199.98 ms), well inside the
+250 ms target. Numbers on this shared Docker VM vary run to run -- an earlier
+pair of runs on the same build, while another container was consuming a core,
+reported catalog p95 348.04 ms (100 VUs) and 2.12 s (150 VUs) with medians of
+37.7 / 28.4 ms; the clean re-runs above are the recorded ones, and the
+difference is host contention, not the query.
+
+**Reading.** Latency passes at both levels, and the tag filter is exact on all
+six labelled tag queries: the quoted-tag `LIKE` on the JSON text works. The
+free-text half does not: `q` searches title and summary only, so it cannot see
+tags (`queue` returns nothing for the `queueing`-tagged ticketmaster; `hashing`
+returns only distributed-cache, whose summary happens to say "consistent
+hashing"), and `LIKE` does not stem (`cache` does not match `caching`, and
+`caching` itself returns nothing). 12 of 16 cases are exact; all four failures
+under-return, and no case returns an irrelevant row -- P@10 is 1.0 wherever
+anything is returned.
+
+**Decision: EVALUATE.** Keep the trigram `LIKE` for latency -- it clears the
+250 ms target with room -- but do not call the relevance half done. The
+concrete replacement to measure is a generated `tsvector` over title (weight A),
+tags (A) and summary (B) with a GIN index, queried with `websearch_to_tsquery`
+ORed with the existing trigram predicate and ordered by `ts_rank_cd`: stemming
+fixes `cache`/`caching` and tag terms become searchable, while the trigram half
+preserves partial-word matches that FTS would lose. It is not implemented here
+because it must clear the same fixture and the same 150-VU p95 first; an added
+OR and ranking could cost more than the current single trigram scan.

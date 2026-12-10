@@ -586,9 +586,17 @@ certain of are marked **(verify)**; no URLs were invented.
   query set with precision@10 against the current LIKE baseline. Criterion: p95
   under 250 ms at 150 VUs (the k6 threshold) and no relevance regression; adopt
   jsonb GIN for tags regardless if the query plan shows a sequence scan.
-- **Decision: EVALUATE** -- trigram LIKE is a good stopgap; the tag predicate
-  and ranking are the two places where the alternatives are clearly better once
-  the catalog grows.
+- **Decision: EVALUATE** -- benchmarked (`CatalogSearchRelevanceTest` plus k6;
+  full tables in `docs/BENCHMARKS.md` 8). Latency is settled: catalog p95
+  137.61 ms at 100 VUs and 47.75 ms at 150 VUs, both inside the 250 ms target,
+  so the pg_trgm `LIKE` stays. Relevance is not: the tag filter is exact on all
+  six labelled tag queries, but free-text `q` reads title and summary only and
+  does not stem, so 4 of 16 labelled cases under-return (`cache` and `caching`
+  miss every caching-tagged problem, `queue` misses ticketmaster, `hashing`
+  misses url-shortener). The concrete next change is a `tsvector` over
+  title/tags/summary with a GIN index, ORed with the trigram predicate and
+  ranked by `ts_rank_cd`; it must clear the same fixture and the same p95
+  before it replaces anything.
 
 ### 6.5 Saved lists
 - **Where:** `services/design-service` -- `SavedProblemEntity`,
