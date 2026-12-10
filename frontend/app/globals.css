@@ -237,3 +237,29 @@ thead th { background: #eef2f1; color: #3d5158; }
 a { text-decoration-thickness: 1px; }
 .badge { border-radius: 2px; }
 .tag { border-radius: 2px; background: #f1f4f3; }
+
+/* ---------------------------------------------------------------------------
+   Design pass 2: the screens a new user meets first.
+   The sign-in card is the product's front door, and the empty/error states are
+   what a reader sees when something is missing -- they were the plainest
+   surfaces in the app. Type and spacing only; no layout is moved.
+--------------------------------------------------------------------------- */
+.sign-in { width: min(520px, calc(100% - 32px)); margin: 8vh auto 40px; padding: 36px 38px; border-top: 3px solid var(--accent); }
+.sign-in h1 { font-size: 30px; letter-spacing: -1px; margin-bottom: 2px; }
+.sign-in > p { color: var(--muted); max-width: 46ch; }
+.sign-in form { gap: 14px; margin-top: 6px; }
+.sign-in input { padding: 10px 11px; }
+.sign-in button.primary { padding: 10px 12px; font-size: 14px; }
+.sign-in .text-button { align-self: flex-start; }
+.notice { border-radius: 2px; }
+.notice.error { border-left-width: 4px; font-weight: 500; }
+.notice.warning { border-left-width: 4px; }
+.notice.success { border-left-width: 4px; }
+.muted { max-width: 72ch; }
+.run-stats dd { font-variant-numeric: tabular-nums; }
+.score strong { letter-spacing: -1.5px; }
+.evidence { border-radius: 2px; }
+@media (max-width: 500px) {
+  .sign-in { padding: 26px 20px; margin-top: 4vh; }
+  .sign-in h1 { font-size: 25px; }
+}
