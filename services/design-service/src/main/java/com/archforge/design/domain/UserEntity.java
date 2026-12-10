@@ -1,6 +1,8 @@
 package com.archforge.design.domain;
 
 import jakarta.persistence.Column;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
@@ -52,6 +54,15 @@ public class UserEntity {
     @Column(name = "last_login_at")
     private Instant lastLoginAt;
 
+    /** Free text the user writes about themselves. */
+    @Column(columnDefinition = "text")
+    private String bio;
+
+    /** [{label, url}] as JSON; read whole, never queried by field. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(columnDefinition = "jsonb")
+    private String links;
+
     public static UserEntity create(String username, String displayName, String passwordHash,
                                     String role) {
         UserEntity user = new UserEntity();
@@ -76,5 +87,11 @@ public class UserEntity {
 
     public void changePassword(String passwordHash) {
         this.passwordHash = passwordHash;
+    }
+
+    /** Replaces the public profile fields. Callers validate lengths and URLs. */
+    public void updateProfile(String bio, String linksJson) {
+        this.bio = bio;
+        this.links = linksJson;
     }
 }
