@@ -32,12 +32,14 @@ export function ProblemCatalog() {
     return () => clearTimeout(timer);
   }, [query]);
   const [mine, setMine] = useState(false);
+  const [tag, setTag] = useState("");
 
   const load = useCallback((signal: AbortSignal) => api.problems(authorization, {
     difficulty: difficulty || undefined,
     q: submittedQuery || undefined,
+    tag: tag || undefined,
     mine,
-  }, signal), [authorization, difficulty, submittedQuery, mine]);
+  }, signal), [authorization, difficulty, submittedQuery, tag, mine]);
   const resource = useResource(load);
   const stats = useResource(useCallback((signal: AbortSignal) => api.problemStats(authorization, signal), [authorization]));
 
@@ -66,6 +68,7 @@ export function ProblemCatalog() {
           {DIFFICULTIES.map((value) => <option key={value} value={value}>{value}</option>)}
         </select></label>
         <label className="checkbox-label"><input type="checkbox" checked={mine} onChange={(event) => setMine(event.target.checked)} /> My proposals</label>
+        {tag && <button type="button" className="tag" onClick={() => setTag("")}>tag: {tag} x</button>}
         <button type="submit">Apply</button>
       </form>
     </section>
@@ -76,19 +79,19 @@ export function ProblemCatalog() {
       {resource.error && <Failure error={resource.error} retry={resource.reload} />}
       {resource.data?.length === 0 && <Empty>{mine ? "You have not proposed a problem yet." : "No problems match these filters."}</Empty>}
       {!!resource.data?.length && <ul className="problem-list">
-        {resource.data.map((problem) => <ProblemRow key={problem.id} problem={problem} />)}
+        {resource.data.map((problem) => <ProblemRow key={problem.id} problem={problem} onTag={setTag} />)}
       </ul>}
     </section>
   </div>;
 }
 
-function ProblemRow({ problem }: { problem: ProblemSummary }) {
+function ProblemRow({ problem, onTag }: { problem: ProblemSummary; onTag: (tag: string) => void }) {
   return <li className="problem-row">
     <div className="problem-row-main">
       <Link className="problem-title" href={`/problems/${encodeURIComponent(problem.slug)}`}>{problem.title}</Link>
       {problem.summary && <p className="muted">{problem.summary}</p>}
       <div className="tag-row">
-        {problem.tags.map((tag) => <span className="tag" key={tag}>{tag}</span>)}
+        {problem.tags.map((label) => <button type="button" className="tag" key={label} onClick={() => onTag(label)}>{label}</button>)}
       </div>
     </div>
     <div className="problem-row-meta">
