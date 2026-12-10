@@ -309,6 +309,48 @@ class ArchitectureEvaluationServiceTest {
     }
 
     @Nested
+    @DisplayName("provenance")
+    class Provenance {
+
+        @Test
+        @DisplayName("the published evaluation pins the prompt version and sampling parameters")
+        void pinsPromptVersionAndParameters() {
+            EvaluatorProperties configured = new EvaluatorProperties();
+            configured.setPromptVersion("7");
+            configured.getModel().setTemperature(0.0);
+            configured.getModel().setMaxTokens(512);
+
+            ArchitectureEvaluationEvent published = service(
+                    new ModelConfiguration.NoModelNarrativeModel(), configured).evaluate(badRun());
+
+            assertSoftly(softly -> {
+                softly.assertThat(published.promptVersion())
+                        .as("which prompt produced the score")
+                        .isEqualTo("7");
+                softly.assertThat(published.modelParameters())
+                        .as("the sampling settings, as actually sent")
+                        .containsEntry("temperature", 0.0)
+                        .containsEntry("maxTokens", 512);
+            });
+        }
+
+        @Test
+        @DisplayName("a null parameter is recorded as the default the call would use, not null")
+        void recordsTheEffectiveDefaults() {
+            EvaluatorProperties configured = new EvaluatorProperties();
+            configured.getModel().setTemperature(null);
+            configured.getModel().setMaxTokens(null);
+
+            ArchitectureEvaluationEvent published = service(
+                    new ModelConfiguration.NoModelNarrativeModel(), configured).evaluate(badRun());
+
+            assertThat(published.modelParameters())
+                    .containsEntry("temperature", 0.2)
+                    .containsEntry("maxTokens", 2_000);
+        }
+    }
+
+    @Nested
     @DisplayName("publishing")
     class Publishing {
 

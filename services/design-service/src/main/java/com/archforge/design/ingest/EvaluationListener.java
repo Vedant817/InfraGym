@@ -116,6 +116,8 @@ public class EvaluationListener {
                 toReferences(event.references()),
                 caveatsOf(event),
                 event.model(),
+                event.promptVersion(),
+                event.modelParameters(),
                 event.latencyMs(),
                 event.promptTokens(),
                 event.completionTokens(),

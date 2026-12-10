@@ -4,6 +4,7 @@ import com.archforge.contracts.event.ArchitectureEvaluationEvent;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -12,6 +13,11 @@ import java.util.UUID;
  * <p>{@code degraded} is a column, not something a reader has to infer. A score of 56 with a
  * model's narrative and a score of 56 from arithmetic alone are different things, and a
  * reader shown only the number cannot tell them apart.
+ *
+ * <p>{@code promptVersion} and {@code modelParameters} are the provenance of the verdict:
+ * which prompt and which sampling settings produced it. A score that moved between two runs
+ * of the same design is only explainable if those are stored with it, and both are nullable
+ * because an evaluation recorded before they existed has no provenance to report.
  */
 public record Evaluation(
         UUID id,
@@ -28,6 +34,8 @@ public record Evaluation(
         List<com.archforge.contracts.event.ArchitectureEvaluationEvent.KnowledgeReference> references,
         List<String> warnings,
         String model,
+        String promptVersion,
+        Map<String, Object> modelParameters,
         long latencyMs,
         int promptTokens,
         int completionTokens,

@@ -276,7 +276,8 @@ public class SubmissionController {
         return new Dtos.EvaluationView(
                 evaluation.id(), evaluation.overallScore(), evaluation.verdict(),
                 evaluation.summary(), evaluation.degraded(), evaluation.degradedReason(),
-                evaluation.model(), evaluation.latencyMs(),
+                evaluation.model(), evaluation.promptVersion(), evaluation.modelParameters(),
+                evaluation.latencyMs(),
                 worst == null ? null : worst.title(),
                 evaluation.strengths(), evaluation.weaknesses(), evaluation.recommendations(),
                 evaluation.bottlenecks().stream()

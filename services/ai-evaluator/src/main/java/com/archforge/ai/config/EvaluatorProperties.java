@@ -25,6 +25,17 @@ public class EvaluatorProperties {
     private boolean modelEnabled = true;
 
     /**
+     * The version of the prompt this evaluation was produced with.
+     *
+     * <p>Pinned on every published evaluation and stored beside the score, so a score that
+     * changes between two runs of the same design can be attributed to a prompt edit rather
+     * than to luck. Bump it whenever {@link com.archforge.ai.prompt.EvaluationPrompt}
+     * changes what the model is asked for: a prompt change that is not reflected here turns
+     * the provenance into decoration.
+     */
+    private String promptVersion = "1";
+
+    /**
      * How long the model may take before the deterministic evaluation is published instead.
      *
      * <p>Bounded on purpose. The deterministic half answers the question the user asked
@@ -74,5 +85,19 @@ public class EvaluatorProperties {
         private Double temperature = 0.2;
 
         private Integer maxTokens = 2_000;
+
+        /**
+         * The temperature actually sent, so provenance cannot describe a call that never
+         * happened: a null here is coalesced to the default at the call site, and reporting
+         * the null would be a different value from the one the model saw.
+         */
+        public Double effectiveTemperature() {
+            return temperature == null ? 0.2 : temperature;
+        }
+
+        /** The max tokens actually sent. Same reason as {@link #effectiveTemperature()}. */
+        public Integer effectiveMaxTokens() {
+            return maxTokens == null ? 2_000 : maxTokens;
+        }
     }
 }

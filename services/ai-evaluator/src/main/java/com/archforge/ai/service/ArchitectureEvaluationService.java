@@ -14,8 +14,10 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -257,7 +259,25 @@ public class ArchitectureEvaluationService {
                 narrative.completionTokens(),
                 degraded,
                 degraded ? narrative.summary() : null,
-                java.time.Instant.now());
+                java.time.Instant.now(),
+                properties.getPromptVersion(),
+                modelParameters());
+    }
+
+    /**
+     * The sampling settings this evaluation was produced with.
+     *
+     * <p>Read from the same effective values the model call uses, never from the raw
+     * configuration: a null temperature is coalesced to a default at the call site, and
+     * provenance that reported the null would describe a call that never happened. An
+     * ordered map rather than a record, so a future parameter (a seed, a top-p) is added
+     * without changing the contract's shape.
+     */
+    private Map<String, Object> modelParameters() {
+        Map<String, Object> parameters = new LinkedHashMap<>();
+        parameters.put("temperature", properties.getModel().effectiveTemperature());
+        parameters.put("maxTokens", properties.getModel().effectiveMaxTokens());
+        return parameters;
     }
 
     ObjectMapper objectMapper() {

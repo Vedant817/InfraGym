@@ -153,6 +153,8 @@ public final class Dtos {
             boolean degraded,
             String degradedReason,
             String model,
+            String promptVersion,
+            Map<String, Object> modelParameters,
             long latencyMs,
             String worstFinding,
             List<String> strengths,

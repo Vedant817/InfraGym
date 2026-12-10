@@ -73,6 +73,9 @@ archforge:
     consumer-group: ${ARCHFORGE_EVALUATOR_CONSUMER_GROUP:ai-evaluator-group}
     # Whether to consult a model at all. Off still publishes the full arithmetic evaluation.
     model-enabled: ${ARCHFORGE_EVALUATOR_MODEL_ENABLED:true}
+    # Which prompt produced an evaluation, pinned on the published event and stored beside
+    # the score. Bump it whenever the prompt changes what the model is asked for.
+    prompt-version: ${ARCHFORGE_EVALUATOR_PROMPT_VERSION:1}
     model:
       # Set from the key's own presence rather than from the key's value, so a variable that
       # exists but resolved to an empty string does not attempt to build a client -- which is

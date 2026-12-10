@@ -13,6 +13,7 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -37,10 +38,10 @@ public class EvaluationRepository {
     private static final String UPSERT = """
             INSERT INTO evaluations (id, submission_id, simulation_id, overall_score, verdict,
                 summary, strengths, weaknesses, recommendations, bottlenecks, references_doc,
-                warnings, model, latency_ms, prompt_tokens, completion_tokens,
-                degraded, degraded_reason, evaluated_at, recorded_at)
+                warnings, model, prompt_version, model_parameters, latency_ms, prompt_tokens,
+                completion_tokens, degraded, degraded_reason, evaluated_at, recorded_at)
             VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb,
-                    ?::jsonb, ?, ?, ?, ?, ?, ?, ?, now())
+                    ?::jsonb, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, now())
             ON CONFLICT (id) DO UPDATE SET
                 overall_score = EXCLUDED.overall_score,
                 verdict = EXCLUDED.verdict,
@@ -52,6 +53,8 @@ public class EvaluationRepository {
                 references_doc = EXCLUDED.references_doc,
                 warnings = EXCLUDED.warnings,
                 model = EXCLUDED.model,
+                prompt_version = EXCLUDED.prompt_version,
+                model_parameters = EXCLUDED.model_parameters,
                 latency_ms = EXCLUDED.latency_ms,
                 prompt_tokens = EXCLUDED.prompt_tokens,
                 completion_tokens = EXCLUDED.completion_tokens,
@@ -100,6 +103,8 @@ public class EvaluationRepository {
                 json(evaluation.references()),
                 json(evaluation.warnings()),
                 evaluation.model(),
+                evaluation.promptVersion(),
+                jsonObject(evaluation.modelParameters()),
                 evaluation.latencyMs(),
                 evaluation.promptTokens(),
                 evaluation.completionTokens(),
@@ -146,8 +151,8 @@ public class EvaluationRepository {
         List<Evaluation> found = jdbc.query("""
                 SELECT id, submission_id, simulation_id, overall_score, verdict, summary,
                        strengths, weaknesses, recommendations, bottlenecks, references_doc,
-                       warnings, model, latency_ms, prompt_tokens, completion_tokens,
-                       degraded, degraded_reason, evaluated_at
+                       warnings, model, prompt_version, model_parameters, latency_ms,
+                       prompt_tokens, completion_tokens, degraded, degraded_reason, evaluated_at
                 FROM evaluations WHERE id = ?
                 """, (rs, rowNum) -> new Evaluation(
                         rs.getObject("id", UUID.class),
@@ -168,6 +173,8 @@ public class EvaluationRepository {
                                         .ArchitectureEvaluationEvent.KnowledgeReference>>() { }),
                         read(rs.getString("warnings"), stringList()),
                         rs.getString("model"),
+                        rs.getString("prompt_version"),
+                        readParameters(rs.getString("model_parameters")),
                         rs.getLong("latency_ms"),
                         rs.getInt("prompt_tokens"),
                         rs.getInt("completion_tokens"),
@@ -184,6 +191,7 @@ public class EvaluationRepository {
                 evaluation.strengths(), evaluation.weaknesses(), evaluation.recommendations(),
                 evaluation.bottlenecks(), findingsOf(evaluation.id()),
                 evaluation.references(), evaluation.warnings(), evaluation.model(),
+                evaluation.promptVersion(), evaluation.modelParameters(),
                 evaluation.latencyMs(), evaluation.promptTokens(), evaluation.completionTokens(),
                 evaluation.degraded(), evaluation.degradedReason(), evaluation.evaluatedAt()));
     }
@@ -225,6 +233,48 @@ public class EvaluationRepository {
             // empty array is a truthful "nothing recorded" where a null would be a lie the
             // reader cannot distinguish from "not yet computed".
             return "[]";
+        }
+    }
+
+    /**
+     * A jsonb object column, or SQL NULL when there is nothing recorded.
+     *
+     * <p>NULL rather than {@code {}} for the same reason the migration leaves the column
+     * nullable: an evaluation from before provenance existed has no parameters, and an empty
+     * object would claim it ran with none. The list columns use an empty array because "no
+     * findings" is a fact; "no parameters" is not.
+     */
+    private String jsonObject(Map<String, ?> value) {
+        if (value == null || value.isEmpty()) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception e) {
+            log.debug("Unserialisable model parameters, recording none: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Reads the recorded model parameters, or an empty map if absent or unreadable.
+     *
+     * <p>Separate from {@link #read} because that one's fallback is an empty list, which
+     * would be a lie typed as a map. An unreadable object still leaves the rest of the
+     * evaluation readable; the parameters are provenance, not the verdict.
+     */
+    private Map<String, Object> readParameters(String json) {
+        if (json == null || json.isBlank()) {
+            return Map.of();
+        }
+        try {
+            Map<String, Object> parameters =
+                    objectMapper.readValue(json, new TypeReference<Map<String, Object>>() { });
+            return parameters == null ? Map.of() : parameters;
+        } catch (Exception e) {
+            log.debug("Unreadable stored model parameters, reading them as empty: {}",
+                    e.getMessage());
+            return Map.of();
         }
     }
 

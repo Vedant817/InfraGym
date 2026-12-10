@@ -179,7 +179,8 @@ class LifecyclePersistenceTest {
         UUID evaluationId = UUID.randomUUID();
         var result = new ArchitectureEvaluationEvent(UUID.randomUUID().toString(), submission.getId().toString(),
                 evaluationId.toString(), simulationId, submission.getId().toString(), 82, "sound", "Measured result",
-                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), "none", 12, 0, 0, true, "No model", Instant.now());
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), "none", 12, 0, 0, true, "No model", Instant.now(),
+                "1", Map.of("temperature", 0.2, "maxTokens", 2000));
         evaluation.onResult(mapper.writeValueAsString(result));
         assertThat(evaluations.findLatestForSubmission(submission.getId())).isPresent();
         var late = new SubmissionLifecycleEvent(UUID.randomUUID().toString(), submission.getId().toString(), submission.getId().toString(),
@@ -189,6 +190,44 @@ class LifecyclePersistenceTest {
         var stored = submissions.findById(submission.getId()).orElseThrow();
         assertThat(stored.getStatus()).isEqualTo(SubmissionStatus.COMPLETED);
         assertThat(stored.getCompletedAt()).isNotNull();
+    }
+
+    @Test
+    void evaluationProvenanceSurvivesTheUpsertRoundTrip() throws Exception {
+        String simulationId = UUID.randomUUID().toString();
+        UUID evaluationId = UUID.randomUUID();
+        Instant firstRun = Instant.now();
+        evaluation.onResult(mapper.writeValueAsString(evaluationEvent(evaluationId, simulationId,
+                "1", Map.of("temperature", 0.0, "maxTokens", 512), firstRun)));
+
+        var first = evaluations.findLatestForSubmission(submission.getId()).orElseThrow();
+        assertThat(first.promptVersion()).isEqualTo("1");
+        assertThat(first.modelParameters())
+                .containsEntry("temperature", 0.0)
+                .containsEntry("maxTokens", 512);
+
+        // Redelivery replaces the row rather than accumulating: the second message's
+        // provenance is the one that describes the stored score.
+        evaluation.onResult(mapper.writeValueAsString(evaluationEvent(evaluationId, simulationId,
+                "2", Map.of("temperature", 0.2, "maxTokens", 1024), firstRun.plusSeconds(1))));
+
+        var redelivered = evaluations.findLatestForSubmission(submission.getId()).orElseThrow();
+        assertThat(redelivered.id()).isEqualTo(evaluationId);
+        assertThat(redelivered.promptVersion()).isEqualTo("2");
+        assertThat(redelivered.modelParameters())
+                .containsEntry("temperature", 0.2)
+                .containsEntry("maxTokens", 1024);
+    }
+
+    private ArchitectureEvaluationEvent evaluationEvent(UUID evaluationId, String simulationId,
+                                                        String promptVersion,
+                                                        Map<String, Object> parameters,
+                                                        Instant evaluatedAt) {
+        return new ArchitectureEvaluationEvent(UUID.randomUUID().toString(),
+                submission.getId().toString(), evaluationId.toString(), simulationId,
+                submission.getId().toString(), 82, "sound", "Measured result",
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), "gpt-test",
+                12, 0, 0, false, null, evaluatedAt, promptVersion, parameters);
     }
 
     @Test

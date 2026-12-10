@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 /**
  * A structured architectural evaluation. Produced by the AI evaluator on
@@ -21,6 +22,12 @@ import java.util.List;
  * <p>{@code degraded} is the escape hatch for when the LLM is unavailable. A
  * deterministic, metrics-only critique is still published — flagged as degraded
  * — because a user with a slow P99 deserves an answer now, not an error page.
+ *
+ * <p>{@code promptVersion} and {@code modelParameters} are provenance, not scoring
+ * input: they say which prompt and which sampling settings produced this verdict, so a
+ * score that changes between two runs of the same design can be attributed to a prompt or
+ * parameter change instead of to luck. Both are nullable because messages published
+ * before they existed carry neither, and a consumer must still accept those.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record ArchitectureEvaluationEvent(
@@ -44,7 +51,9 @@ public record ArchitectureEvaluationEvent(
         int completionTokens,
         boolean degraded,
         String degradedReason,
-        Instant evaluatedAt) {
+        Instant evaluatedAt,
+        String promptVersion,
+        Map<String, Object> modelParameters) {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public enum Severity {
