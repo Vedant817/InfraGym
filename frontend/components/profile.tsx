@@ -33,6 +33,9 @@ export function Profile() {
           <div><dt>Problems attempted</dt><dd>{resource.data.attempted}</dd></div>
           <div><dt>Total best score</dt><dd>{resource.data.totalScore}</dd></div>
           <div><dt>Scored runs</dt><dd>{resource.data.runs}</dd></div>
+          <div><dt>Current streak</dt><dd>{resource.data.currentStreak} day(s)</dd></div>
+          <div><dt>Longest streak</dt><dd>{resource.data.longestStreak} day(s)</dd></div>
+          <div><dt>Active days</dt><dd>{resource.data.activeDays}</dd></div>
         </dl>
       </section>
 

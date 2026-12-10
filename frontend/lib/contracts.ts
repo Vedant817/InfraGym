@@ -309,6 +309,10 @@ export interface Profile {
   runs: number;
   best: ProfileBest[];
   recentRuns: ProfileRun[];
+  /** Solved streak in days, from the days with a scored run. */
+  currentStreak: number;
+  longestStreak: number;
+  activeDays: number;
 }
 
 /** A token session. `token` is sent as `Authorization: Bearer <token>`. */
