@@ -15,7 +15,7 @@ it but the code's intention.
 | 6 | A submission's status never moves backwards and a terminal status is final | `SubmissionStatusPropertyTest` | **proven** (50 x 50 generated transitions) |
 | 7 | A run reconciles when offered is within one request of served + failed + queued | `SimulationAccountingPropertyTest` | **proven** (100 generated totals) |
 | 8 | An evaluation that arrives before the simulation summary cannot store a score computed from nothing | `ProblemProgressPersistenceTest.anEvaluationThatArrivesBeforeTheSummaryIsNotScored` | **proven** -- the evaluation-first order stores nothing, then scores once measurements exist |
-| 9 | A stored session is a Bearer token and nothing else | `defects.test.mjs` | example |
+| 9 | A stored session is a Bearer token and nothing else | `defects.test.mjs` (200 generated entries) | **proven** |
 | 10 | A 401 clears the stored session only if it still holds the credential the failed request used | `api.test.mjs` (50 generated pairs) | **proven** |
 | 11 | Reserved identities (Basic accounts, bootstrap admin) cannot be registered | `AuthServiceTest.reservedIdentitiesCannotBeClaimedByRegistration` (40 generated spellings) | **proven** |
 | 12 | Rubric weight sums cannot overflow | `ProblemScorerTest.arbitrarilyLargeWeightsAlwaysProduceTheWeightedShare` | **proven** (50 generated weight pairs) |

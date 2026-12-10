@@ -330,3 +330,19 @@ test("new nodes and serialization keep the wire shape the compiler reads", () =>
   assert.equal("markerEnd" in saved.edges[0], false);
   assert.equal(nodeLabel(saved.nodes[0]), "Ingress");
 });
+test("session parsing accepts exactly a non-empty Bearer credential with a username", () => {
+  // Seeded LCG so a failure is reproducible.
+  let seed = 12345;
+  const next = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const alphabet = "abcXYZ019 .-_:%";
+  const word = (max) => Array.from({ length: next(max) }, () => alphabet[next(alphabet.length)]).join("");
+  for (let i = 0; i < 200; i++) {
+    const authorization = (i % 2 === 0 ? "Bearer " : "") + word(20);
+    const username = word(10);
+    const entry = JSON.stringify({ authorization, username });
+    const parsed = parseSession(entry);
+    const valid = authorization.startsWith("Bearer ") && authorization.length > "Bearer ".length
+      && username.length > 0;
+    assert.equal(parsed !== null, valid, entry);
+  }
+});
