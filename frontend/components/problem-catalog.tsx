@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import type { ProblemDifficulty, ProblemSummary } from "@/lib/contracts";
 import { date } from "@/lib/format";
@@ -24,6 +24,13 @@ export function ProblemCatalog() {
   const [difficulty, setDifficulty] = useState("");
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
+  // Instant search: the list follows what is typed, debounced so a burst of
+  // keystrokes is one request instead of one per character. The form still
+  // submits immediately on Enter.
+  useEffect(() => {
+    const timer = setTimeout(() => setSubmittedQuery(query.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [query]);
   const [mine, setMine] = useState(false);
 
   const load = useCallback((signal: AbortSignal) => api.problems(authorization, {
