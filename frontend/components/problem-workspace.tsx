@@ -8,6 +8,7 @@ import type { RubricCriterion } from "@/lib/contracts";
 import { date, message } from "@/lib/format";
 import { useResource } from "@/lib/use-resource";
 import { Failure, Loading } from "./resource-state";
+import { ProblemDiscussion } from "./problem-discussion";
 import { useSession } from "./session-provider";
 
 /**
@@ -189,6 +190,7 @@ export function ProblemWorkspace({ slug }: { slug: string }) {
           </table></div>}
         </section>
 
+        {problem.status === "PUBLISHED" && <ProblemDiscussion problemId={problem.id} />}
         {problem.status === "IN_REVIEW" && <section className="panel" aria-labelledby="review-title">
           <h2 id="review-title">Review</h2>
           <p className="muted">Only an administrator can publish or reject. A non-admin attempt is refused by the API.</p>

@@ -328,3 +328,12 @@ export interface ProblemProposalRequest {
   passingScore: number;
   timeLimitSeconds: number;
 }
+
+/** One post in a problem's discussion. */
+export interface ProblemDiscussionPost {
+  id: string;
+  authorId: string;
+  authorName: string | null;
+  body: string;
+  createdAt: string;
+}

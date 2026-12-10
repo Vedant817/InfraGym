@@ -1,4 +1,4 @@
-import type { AuthSession, AuthUser, CatalogStats, CreateDesignRequest, DesignDetail, DesignSummary, Evaluation, GlobalLeaderboardRow, LatencyWindow, LeaderboardRow, Measurements, ProblemDetail, ProblemProposalRequest, ProblemSummary, Profile, SaveTopologyRequest, ScenarioOption, Submission, SubmissionDetail, SubmitRequest } from "./contracts";
+import type { AuthSession, AuthUser, ProblemDiscussionPost, CatalogStats, CreateDesignRequest, DesignDetail, DesignSummary, Evaluation, GlobalLeaderboardRow, LatencyWindow, LeaderboardRow, Measurements, ProblemDetail, ProblemProposalRequest, ProblemSummary, Profile, SaveTopologyRequest, ScenarioOption, Submission, SubmissionDetail, SubmitRequest } from "./contracts";
 import { endSession } from "./session-store.ts";
 
 export class ApiError extends Error {
@@ -107,6 +107,8 @@ export const api = {
   problemLeaderboard: (auth: string, slugOrId: string, signal?: AbortSignal) => request<LeaderboardRow[]>(auth, `/problems/${id(slugOrId)}/leaderboard`, { signal }),
   globalLeaderboard: (auth: string, signal?: AbortSignal) => request<GlobalLeaderboardRow[]>(auth, "/leaderboard", { signal }),
   profile: (auth: string, signal?: AbortSignal) => request<Profile>(auth, "/profile", { signal }),
+  discussion: (auth: string, problemId: string, signal?: AbortSignal) => request<ProblemDiscussionPost[]>(auth, `/problems/${id(problemId)}/discussion`, { signal }),
+  postDiscussion: (auth: string, problemId: string, body: string) => request<ProblemDiscussionPost>(auth, `/problems/${id(problemId)}/discussion`, { method: "POST", body: JSON.stringify({ body }) }),
   savedProblems: (auth: string, signal?: AbortSignal) => request<ProblemSummary[]>(auth, "/problems/saved", { signal }),
   saveProblem: (auth: string, problemId: string) => request<void>(auth, `/problems/${id(problemId)}/save`, { method: "POST" }),
   unsaveProblem: (auth: string, problemId: string) => request<void>(auth, `/problems/${id(problemId)}/save`, { method: "DELETE" }),
