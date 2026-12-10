@@ -47,6 +47,24 @@ four pages. Caveat: Chrome laid the page out at 487 CSS px (not the requested
 390), so this proves there is no overflow at 487; the exact 390 layout still
 needs a capture whose emulated width is honoured.
 
+## The 487 px finding
+
+With navigation settled and `--force-device-scale-factor=1`, the signed-in pages
+still lay out at **487 CSS px** when 390 is requested:
+
+```
+/problems             width 487  overflow false
+/problems/url-shortener width 487  overflow false
+/leaderboard          width 487  overflow false
+/profile              width 487  overflow false
+```
+
+That is not "no overflow": Chrome expanded the layout viewport because something
+on these pages has a ~487 px minimum width, so a real 390 px phone would zoom out
+to show it. The home page, by contrast, laid out at a true 390. This is the actual
+mobile defect to fix next, and the earlier `overflow:false` readings were
+misleading for exactly this reason.
+
 ## Remaining
 
 - A capture that actually lays out at 390 px, then a fifth pass if it shows
