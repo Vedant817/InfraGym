@@ -71,6 +71,8 @@ export function ProblemWorkspace({ slug }: { slug: string }) {
   const [busy, setBusy] = useState<"start" | "review" | "submit-review" | null>(null);
   const [error, setError] = useState("");
   const [notes, setNotes] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   const problem = resource.data;
 
@@ -88,6 +90,15 @@ export function ProblemWorkspace({ slug }: { slug: string }) {
     } catch (reason) {
       setError(message(reason)); setBusy(null);
     }
+  }
+
+  async function saveToList() {
+    if (!problem) return;
+    setSaveError("");
+    try {
+      await api.saveProblem(authorization, problem.id);
+      setSaved(true);
+    } catch (reason) { setSaveError(message(reason)); }
   }
 
   async function submitForReview() {
@@ -129,6 +140,7 @@ export function ProblemWorkspace({ slug }: { slug: string }) {
       </div>
       <div className="actions">
         {problem.status === "PUBLISHED" && <button className="primary" onClick={startSolving} disabled={busy !== null}>{busy === "start" ? "Creating design…" : "Start solving"}</button>}
+        {problem.status === "PUBLISHED" && <button onClick={saveToList} disabled={busy !== null || saved}>{saved ? "Saved to your list" : "Save to my list"}</button>}
         {(problem.status === "DRAFT" || problem.status === "REJECTED") && isOwner && <>
           <Link className="button-link" href={`/problems/new?edit=${encodeURIComponent(problem.id)}`}>Edit proposal</Link>
           <button onClick={submitForReview} disabled={busy !== null}>{busy === "submit-review" ? "Sending…" : "Submit for review"}</button>
@@ -137,6 +149,7 @@ export function ProblemWorkspace({ slug }: { slug: string }) {
     </div>
 
     {error && <p className="notice error" role="alert">{error}</p>}
+    {saveError && <p className="notice error" role="alert">{saveError}</p>}
     {problem.reviewNotes && <div className="notice warning"><strong>Reviewer notes:</strong> {problem.reviewNotes}</div>}
     {problem.status === "PUBLISHED" && (problem.myBestScore != null || problem.mySolved) &&
       <p className="notice success">Your best score on this problem: <strong>{problem.myBestScore ?? "–"}</strong>{problem.mySolved ? " · solved" : ""}</p>}
