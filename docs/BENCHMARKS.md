@@ -374,7 +374,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --network archforge_default \
 `CatalogSearchRelevanceTest` seeds the real `problems/catalog.json` into an
 isolated Postgres schema and queries through `ProblemService.list` -- the same
 path the frontend uses -- with a hand-labelled fixture read from the catalog's
-visible fields (title, summary, tags), not from what the JPQL returns. P@10 is
+visible fields (title, summary, tags), not from what the query returns. P@10 is
 over the returned prefix (a short list is not padded with non-relevant rows, so
 a correct five-row tag filter scores 1.0); an empty result scores 0. R@10 is
 against the full expected set, and "exact" is set equality, because precision
@@ -382,12 +382,12 @@ alone cannot see a query that returns a relevant subset.
 
 | case | returned | P@10 | R@10 | exact |
 | --- | --- | --: | --: | :-- |
-| `q=cache` | [distributed-cache] | 1.00 | 0.20 | no |
-| `q=caching` | [] | 0.00 | 0.00 | no |
-| `q=queue` | [] | 0.00 | 0.00 | no |
-| `q=hashing` | [distributed-cache] | 1.00 | 0.50 | no |
+| `q=cache` | [distributed-cache, ticketmaster, news-feed, rate-limiter, url-shortener] | 1.00 | 1.00 | yes |
+| `q=caching` | [distributed-cache, ticketmaster, news-feed, rate-limiter, url-shortener] | 1.00 | 1.00 | yes |
+| `q=queue` | [ticketmaster] | 1.00 | 1.00 | yes |
+| `q=hashing` | [distributed-cache, url-shortener] | 1.00 | 1.00 | yes |
 | `q=latency` | [url-shortener] | 1.00 | 1.00 | yes |
-| `q=distributed` | [distributed-cache, rate-limiter] | 1.00 | 1.00 | yes |
+| `q=distributed` | [rate-limiter, distributed-cache] | 1.00 | 1.00 | yes |
 | `q=payment` | [payment-ledger] | 1.00 | 1.00 | yes |
 | `q=chat` | [chat-service] | 1.00 | 1.00 | yes |
 | `q=video` | [video-streaming] | 1.00 | 1.00 | yes |
@@ -399,38 +399,41 @@ alone cannot see a query that returns a relevant subset.
 | `tag=queueing` | [ticketmaster] | 1.00 | 1.00 | yes |
 | `tag=fan-out` | [news-feed] | 1.00 | 1.00 | yes |
 
-Capacity, k6 `api.js` inside the compose network, one account per VU:
+Capacity, k6 `api.js` inside the compose network, one account per VU. The first
+table is the recorded LIKE baseline; the second is the same profile after V11
+(the generated tsvector, GIN index and ranked query):
 
 | VUs | requests | failures | p95 catalog | p95 problem | p95 leaderboard | overall p95 |
 | --: | --: | --: | --: | --: | --: | --: |
 | 100 | 4 200 | 0% | 137.61 ms | 96.29 ms | 67.33 ms | 109.64 ms |
 | 150 | 6 398 | 0% | 47.75 ms | 30.97 ms | 27.04 ms | 44.42 ms |
 
-Every k6 threshold passed at both levels (catalog p95/p99, problem and
-leaderboard p95/p99, request failure rate). The catalog is the endpoint with the
-`LIKE` search: at 150 VUs its p95 is 47.75 ms (p99 199.98 ms), well inside the
-250 ms target. Numbers on this shared Docker VM vary run to run -- an earlier
-pair of runs on the same build, while another container was consuming a core,
-reported catalog p95 348.04 ms (100 VUs) and 2.12 s (150 VUs) with medians of
-37.7 / 28.4 ms; the clean re-runs above are the recorded ones, and the
-difference is host contention, not the query.
+| VUs | requests | failures | p95 catalog | p95 problem | p95 leaderboard | overall p95 |
+| --: | --: | --: | --: | --: | --: | --: |
+| 100 | 4 256 | 0% | 90.06 ms | 43.14 ms | 30.92 ms | 68.21 ms |
+| 100 (repeat) | 4 280 | 0% | 21.79 ms | 17.55 ms | 13.20 ms | 22.36 ms |
+| 150 | 6 430 | 0% | 15.53 ms | 11.71 ms | 9.91 ms | 14.74 ms |
 
-**Reading.** Latency passes at both levels, and the tag filter is exact on all
-six labelled tag queries: the quoted-tag `LIKE` on the JSON text works. The
-free-text half does not: `q` searches title and summary only, so it cannot see
-tags (`queue` returns nothing for the `queueing`-tagged ticketmaster; `hashing`
-returns only distributed-cache, whose summary happens to say "consistent
-hashing"), and `LIKE` does not stem (`cache` does not match `caching`, and
-`caching` itself returns nothing). 12 of 16 cases are exact; all four failures
-under-return, and no case returns an irrelevant row -- P@10 is 1.0 wherever
-anything is returned.
+Every k6 threshold passed on every run (catalog p95/p99, problem and
+leaderboard p95/p99, request failure rate). The 90.06 ms row is host
+contention, not query cost: an old-build run immediately before the rebuild
+measured catalog p95 25.24 ms on the same machine, and the repeat lands at
+21.79 ms. Numbers on this shared Docker VM vary run to run -- an earlier pair
+of baseline runs under a competing container reported 348.04 ms and 2.12 s --
+so the repeat and the 150-VU run are the honest after numbers.
 
-**Decision: EVALUATE.** Keep the trigram `LIKE` for latency -- it clears the
-250 ms target with room -- but do not call the relevance half done. The
-concrete replacement to measure is a generated `tsvector` over title (weight A),
-tags (A) and summary (B) with a GIN index, queried with `websearch_to_tsquery`
-ORed with the existing trigram predicate and ordered by `ts_rank_cd`: stemming
-fixes `cache`/`caching` and tag terms become searchable, while the trigram half
-preserves partial-word matches that FTS would lose. It is not implemented here
-because it must clear the same fixture and the same 150-VU p95 first; an added
-OR and ranking could cost more than the current single trigram scan.
+**Reading.** Relevance is now complete: 16 of 16 labelled cases are exact, up
+from 12, and P@10 is 1.0 on every non-empty result. The four under-returns are
+gone for the right reasons -- `cache`/`caching` meet on the stemmed lexeme,
+`queue` finds the `queueing` tag, and `hashing` finds both tagged problems --
+while the trigram half still answers partial words that stemming would miss.
+No case returns an irrelevant row, and the tag filter is unchanged and exact.
+Latency still clears the 250 ms target with room at both 100 and 150 VUs.
+
+**Decision: KEEP.** V11 adds a generated `tsvector` over title (A), tags (A) and
+summary (B) with a GIN index; the catalog query ORs `search_vector @@
+websearch_to_tsquery('english', q)` with the trigram `LIKE` and orders by
+`ts_rank_cd`, then `updatedAt`. It closes every recorded relevance gap at no
+measured latency cost, and the column is additive: existing inserts and the
+tag/status/author filters keep working unchanged.
+

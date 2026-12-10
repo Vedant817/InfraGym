@@ -566,17 +566,21 @@ certain of are marked **(verify)**; no URLs were invented.
 
 ### 6.4 Catalog search and tag filtering
 - **Where:** `services/design-service` -- `ProblemRepository.search`,
-  `ProblemService.list`; migration `V4__problem_search_index.sql`.
-- **What:** one JPA query filters by status/author/difficulty, does
-  `LOWER(title) LIKE %q%` (and summary) and matches a tag by `LIKE %"tag"%` on
-  the JSON text; a pg_trgm GIN index on title and summary makes the leading
-  wildcard indexable; counts for the page are batched into one grouped query.
-- **Alternatives:** Postgres full-text search (`tsvector` + GIN, ranking);
+  `ProblemService.list`; migrations `V4__problem_search_index.sql` and
+  `V11__problem_search_fulltext.sql`.
+- **What:** one native query filters by status/author/difficulty, matches `q`
+  against a generated `tsvector` over title/tags/summary with a GIN index
+  (`websearch_to_tsquery`, ORed with the old `LOWER(title)/summary LIKE %q%`) and
+  against a tag by `LIKE %"tag"%` on the JSON text; results are ranked by
+  `ts_rank_cd`, then newest first. A pg_trgm GIN index on title and summary keeps
+  the leading-wildcard half indexable. Counts for the page are batched into one
+  grouped query.
+- **Alternatives:** Postgres full-text search alone (loses partial words);
   Elasticsearch/OpenSearch (BM25 over Lucene); Meilisearch; Typesense. FTS gives
   stemming and ranking but not fuzzy substrings; the search engines give both
   plus facets and typo tolerance at the cost of another service and an index to
-  keep consistent. Tag filtering on JSON text is the weak point -- a jsonb GIN
-  index (or a tag join table) is the standard fix.
+  keep consistent. Tag filtering on JSON text is still the weak point -- a jsonb
+  GIN index (or a tag join table) is the standard fix.
 - **Research:** Robertson & Zaragoza, *The Probabilistic Relevance Framework:
   BM25 and Beyond* (2009); Manning, Raghavan, Schütze, *Introduction to
   Information Retrieval* (2008); PostgreSQL `pg_trgm` documentation **(verify
@@ -586,17 +590,16 @@ certain of are marked **(verify)**; no URLs were invented.
   query set with precision@10 against the current LIKE baseline. Criterion: p95
   under 250 ms at 150 VUs (the k6 threshold) and no relevance regression; adopt
   jsonb GIN for tags regardless if the query plan shows a sequence scan.
-- **Decision: EVALUATE** -- benchmarked (`CatalogSearchRelevanceTest` plus k6;
-  full tables in `docs/BENCHMARKS.md` 8). Latency is settled: catalog p95
-  137.61 ms at 100 VUs and 47.75 ms at 150 VUs, both inside the 250 ms target,
-  so the pg_trgm `LIKE` stays. Relevance is not: the tag filter is exact on all
-  six labelled tag queries, but free-text `q` reads title and summary only and
-  does not stem, so 4 of 16 labelled cases under-return (`cache` and `caching`
-  miss every caching-tagged problem, `queue` misses ticketmaster, `hashing`
-  misses url-shortener). The concrete next change is a `tsvector` over
-  title/tags/summary with a GIN index, ORed with the trigram predicate and
-  ranked by `ts_rank_cd`; it must clear the same fixture and the same p95
-  before it replaces anything.
+- **Decision: KEEP** -- benchmarked (`CatalogSearchRelevanceTest` plus k6; full
+  tables in `docs/BENCHMARKS.md` 8). The tsvector over title/tags/summary with a
+  GIN index, ORed with the trigram predicate and ranked by `ts_rank_cd`, closes
+  all four relevance gaps: 16 of 16 labelled cases are exact (was 12), P@10 is
+  1.0 on every non-empty result, and no case returns an irrelevant row. Latency
+  is unchanged within run-to-run noise: catalog p95 21.79 ms (repeat) / 90.06 ms
+  (contended run) at 100 VUs and 15.53 ms at 150 VUs, against a 250 ms target.
+  The tag filter is still exact. A jsonb GIN index for tags remains unnecessary
+  while the tag `LIKE` reads the small catalog, but the FTS index now covers tag
+  terms for free-text `q`.
 
 ### 6.5 Saved lists
 - **Where:** `services/design-service` -- `SavedProblemEntity`,

@@ -11,6 +11,7 @@ import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.hibernate.annotations.GeneratedColumn;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -103,6 +104,23 @@ public class ProblemEntity {
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    /**
+     * The catalog's full-text index, computed by Postgres from the fields a reader sees.
+     *
+     * <p>Title and tags are weighted A and the summary B, so a tag hit outranks a passing
+     * mention in a summary. It is generated, never written: the column exists only because
+     * the catalog query references it by name, and the JPA slice builds its schema from
+     * this mapping -- the expression is exactly the one V11 installs, which is the price
+     * of exercising the real query without Flyway. Keeping the Java side read-only means
+     * a stale in-memory value can never overwrite the database's.
+     */
+    @GeneratedColumn("setweight(to_tsvector('english', coalesce(title, '')), 'A') "
+            + "|| setweight(to_tsvector('english', coalesce(tags, '[]'::jsonb)::text), 'A') "
+            + "|| setweight(to_tsvector('english', coalesce(summary, '')), 'B')")
+    @Column(name = "search_vector", columnDefinition = "tsvector",
+            insertable = false, updatable = false)
+    private String searchVector;
 
     /**
      * Turns arbitrary text into the identifier a URL can carry.

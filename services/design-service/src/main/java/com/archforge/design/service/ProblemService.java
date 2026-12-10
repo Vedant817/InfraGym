@@ -221,12 +221,22 @@ public class ProblemService {
             // through `mine` or through a reviewer's status filter, never by browsing.
             statusFilter = ProblemStatus.PUBLISHED;
         }
-        String like = q == null || q.isBlank()
-                ? null : "%" + q.trim().toLowerCase(Locale.ROOT) + "%";
+        String query = q == null || q.isBlank() ? null : q.trim();
+        String like = query == null
+                ? null : "%" + query.toLowerCase(Locale.ROOT) + "%";
         String tagPattern = tag == null || tag.isBlank()
                 ? null : "%\"" + tag.trim().toLowerCase(Locale.ROOT) + "\"%";
-        List<ProblemEntity> found = problems.search(statusFilter, mine ? userId : null, filter,
-                like, tagPattern, PageRequest.of(0, clamp(limit)));
+        // The search is native, so every optional filter is sent as text: an empty string
+        // is "no filter" and keeps a null parameter (whose type Postgres cannot infer)
+        // out of the SQL. Enums travel as their stored names.
+        List<ProblemEntity> found = problems.search(
+                statusFilter == null ? "" : statusFilter.name(),
+                mine && userId != null ? userId : "",
+                filter == null ? "" : filter.name(),
+                query == null ? "" : query,
+                like == null ? "" : like,
+                tagPattern == null ? "" : tagPattern,
+                PageRequest.of(0, clamp(limit)));
         java.util.Map<UUID, long[]> counts = new java.util.HashMap<>();
         if (!found.isEmpty()) {
             for (Object[] row : results.countsByProblemIds(

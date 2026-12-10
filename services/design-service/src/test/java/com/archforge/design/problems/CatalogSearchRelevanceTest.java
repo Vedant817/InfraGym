@@ -28,12 +28,12 @@ import static org.assertj.core.api.Assertions.assertThat;
  * What the catalog search actually finds, measured against the real seeded catalog.
  *
  * <p>The fixture is hand-labelled from what a reader can see in the catalog -- title,
- * summary and tags -- not from what the JPQL happens to return, so it can disagree with
- * the query. That disagreement is the point: {@code q} matches title/summary substrings
- * only, while a reader types the concept ("cache") and expects every problem tagged
- * {@code caching}. Precision alone cannot see a query that returns too little (a subset
- * scores 1.0), so each case also reports recall and whether the returned set is exactly
- * the expected one.
+ * summary and tags -- not from what the query happens to return, so it can disagree with
+ * it. That disagreement is the point: {@code q} now reads a stemmed index over
+ * title/tags/summary as well as substrings, while a reader types the concept ("cache")
+ * and expects every problem tagged {@code caching}. Precision alone cannot see a query
+ * that returns too little (a subset scores 1.0), so each case also reports recall and
+ * whether the returned set is exactly the expected one.
  *
  * <p>Runs against the running Postgres when the build passes
  * {@code -Darchforge.test.postgres-url=jdbc:postgresql://localhost:15432/archforge}; the
@@ -140,14 +140,15 @@ class CatalogSearchRelevanceTest {
 
     private static final List<Case> CASES = List.of(
             // A reader searching "cache" means the concept, which is the caching tag.
-            // "caching" does not contain "cache" as a substring, so even matching the tag
-            // text would not fix this one -- it needs stemming.
-            Case.text("cache", false, "url-shortener", "rate-limiter", "news-feed",
+            // Neither "cache" nor "caching" contains the other, so matching tag text
+            // alone would not answer either -- the stemmed tsvector is what makes them
+            // meet. Both are exact now, and both must stay that way.
+            Case.text("cache", true, "url-shortener", "rate-limiter", "news-feed",
                     "ticketmaster", "distributed-cache"),
-            Case.text("caching", false, "url-shortener", "rate-limiter", "news-feed",
+            Case.text("caching", true, "url-shortener", "rate-limiter", "news-feed",
                     "ticketmaster", "distributed-cache"),
-            Case.text("queue", false, "ticketmaster"),
-            Case.text("hashing", false, "url-shortener", "distributed-cache"),
+            Case.text("queue", true, "ticketmaster"),
+            Case.text("hashing", true, "url-shortener", "distributed-cache"),
             Case.text("latency", true, "url-shortener"),
             Case.text("distributed", true, "rate-limiter", "distributed-cache"),
             Case.text("payment", true, "payment-ledger"),
