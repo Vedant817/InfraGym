@@ -33,6 +33,9 @@ export function allowedRoute(parts: string[], method: string): boolean {
     if (resourceId === "login" || resourceId === "register") return method === "POST";
     return resourceId === "me" && (method === "GET" || method === "PUT");
   }
+  if (resource === "users") {
+    return parts.length === 3 && !!resourceId && child === "profile" && method === "GET";
+  }
   if (resource !== "submissions" || method !== "GET") return false;
   if (parts.length === 1) return true;
   if (!resourceId) return false;

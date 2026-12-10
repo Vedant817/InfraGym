@@ -87,6 +87,23 @@ public class ProblemController {
                 request == null ? null : request.body()));
     }
 
+    /**
+     * Another user's public standing: best score per problem and recent scored runs.
+     *
+     * Read-only and owner-independent on purpose -- this is the profile other
+     * people see. Submission ids are included for history, but every submission
+     * endpoint still refuses a non-owner, so an id here is not a key.
+     */
+    @GetMapping("/users/{username}/profile")
+    public ProblemDtos.ProfileView publicProfile(@PathVariable String username,
+                                                 @RequestParam(defaultValue = "50") int limit) {
+        if (username == null || !username.matches("[A-Za-z0-9][A-Za-z0-9_-]{2,31}")) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "Not a valid username");
+        }
+        return problems.profile(username);
+    }
+
     @GetMapping("/problems/{slugOrId}")
     public ProblemDtos.ProblemDetail get(Authentication authentication,
                                          @PathVariable String slugOrId) {
