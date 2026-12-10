@@ -292,7 +292,12 @@ public class ArchitectureEvaluationService {
      * {@link ArchitectureEvaluationEvent.NarrativeSpread} carries the distinct values, the
      * best/worst ends and how many samples were attempted versus how many did not vote. A
      * sample that returned no band does not vote; silence is not agreement, and a spread is
-     * recorded whenever the batch was partial even if the survivors agree.
+     * recorded whenever the batch was partial even if the survivors agree. When nothing voted
+     * the spread is still recorded, with a null kept verdict and an empty distribution: it is
+     * the only place the attempted and failed counts exist, and its presence is what the run
+     * page reads as unstable (docs/EVALUATION.md #7 -- the spread itself is the flag). The
+     * answered prose is kept as-is; {@code degraded} stays tied to the narrative actually
+     * being unavailable, not to the model merely declining to commit to a band.
      *
      * <p>The arithmetic's score and verdict are not inputs here at all. This chooses prose and
      * records a spread; it has no way to change a measurement.
@@ -306,23 +311,20 @@ public class ArchitectureEvaluationService {
             }
         }
 
-        NarrativeModel.Narrative kept = samples.get(0);
-        if (votes.isEmpty()) {
-            // Nothing voted, so there is no distribution to describe; the unavailable
-            // narrative and the degraded flag already say the model contributed nothing.
-            return new SampledNarrative(totals(kept, samples), null);
-        }
-
+        int sampleCount = votes.values().stream().mapToInt(Long::intValue).sum();
+        int failed = attempted - sampleCount;
         String majority = majority(votes);
-        for (NarrativeModel.Narrative sample : samples) {
-            if (majority.equals(sample.suggestedVerdict())) {
-                kept = sample;
-                break;
+
+        NarrativeModel.Narrative kept = samples.get(0);
+        if (majority != null) {
+            for (NarrativeModel.Narrative sample : samples) {
+                if (majority.equals(sample.suggestedVerdict())) {
+                    kept = sample;
+                    break;
+                }
             }
         }
         NarrativeModel.Narrative narrative = totals(kept, samples);
-        int sampleCount = votes.values().stream().mapToInt(Long::intValue).sum();
-        int failed = attempted - sampleCount;
         if (votes.size() == 1 && failed == 0) {
             return new SampledNarrative(narrative, null);
         }
@@ -334,8 +336,8 @@ public class ArchitectureEvaluationService {
                 sampleCount,
                 majority,
                 distinct,
-                distinct.get(0),
-                distinct.get(distinct.size() - 1),
+                distinct.isEmpty() ? null : distinct.get(0),
+                distinct.isEmpty() ? null : distinct.get(distinct.size() - 1),
                 attempted,
                 failed));
     }

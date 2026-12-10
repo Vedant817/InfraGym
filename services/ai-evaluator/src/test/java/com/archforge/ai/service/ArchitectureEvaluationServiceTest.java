@@ -505,6 +505,78 @@ class ArchitectureEvaluationServiceTest {
         }
 
         @Test
+        @DisplayName("no sample voting still publishes the spread instead of reading as stable")
+        void noVotesStillPublishesTheSpread() {
+            // Every sample answered, but none with a band this vocabulary can compare. The
+            // batch is not stable -- there is no verdict at all -- and the spread is the only
+            // place the attempted/failed counts are recorded.
+            ArchitectureEvaluationEvent published = service(samplingModel(
+                    sampled("excellent", "one"),
+                    sampled("excellent", "two"),
+                    sampled("excellent", "three"))).evaluate(badRun());
+
+            ArchitectureEvaluationEvent.NarrativeSpread spread = published.narrativeSpread();
+            assertSoftly(softly -> {
+                softly.assertThat(spread)
+                        .as("three abstentions are not a stable batch")
+                        .isNotNull();
+                softly.assertThat(spread.sampleCount()).isZero();
+                softly.assertThat(spread.attemptedSamples()).isEqualTo(3);
+                softly.assertThat(spread.failedSamples())
+                        .as("an answered sample without a band is still a sample that did not vote")
+                        .isEqualTo(3);
+                softly.assertThat(spread.keptVerdict())
+                        .as("there is no verdict to present as kept")
+                        .isNull();
+                softly.assertThat(spread.distinctVerdicts()).isEmpty();
+                softly.assertThat(spread.minVerdict()).isNull();
+                softly.assertThat(spread.maxVerdict()).isNull();
+            });
+        }
+
+        @Test
+        @DisplayName("two abstentions and one failure still publish the spread")
+        void abstentionsAndFailurePublishTheSpread() {
+            NarrativeModel mostlySilent = new NarrativeModel() {
+                private final AtomicInteger calls = new AtomicInteger();
+
+                @Override
+                public Narrative narrate(SimulationSummaryEvent s, ArchitectureAnalysis a,
+                                         List<ArchitectureEvaluationEvent.KnowledgeReference> r) {
+                    int call = calls.incrementAndGet();
+                    if (call == 3) {
+                        throw new IllegalStateException("provider 500 on one draw");
+                    }
+                    return sampled("excellent", "unrecognised " + call);
+                }
+
+                @Override
+                public String modelName() {
+                    return "mostly-silent";
+                }
+
+                @Override
+                public boolean available() {
+                    return true;
+                }
+            };
+
+            ArchitectureEvaluationEvent published = service(mostlySilent).evaluate(badRun());
+
+            ArchitectureEvaluationEvent.NarrativeSpread spread = published.narrativeSpread();
+            assertSoftly(softly -> {
+                softly.assertThat(spread)
+                        .as("two abstentions and a failure are not a stable batch")
+                        .isNotNull();
+                softly.assertThat(spread.sampleCount()).isZero();
+                softly.assertThat(spread.attemptedSamples()).isEqualTo(3);
+                softly.assertThat(spread.failedSamples())
+                        .as("two abstentions and one thrown sample all count as not voting")
+                        .isEqualTo(3);
+            });
+        }
+
+        @Test
         @DisplayName("a suggested band is normalised, and one outside the vocabulary is dropped")
         void suggestedBandIsValidated() {
             assertSoftly(softly -> {
