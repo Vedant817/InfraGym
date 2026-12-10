@@ -108,6 +108,7 @@ export const api = {
   problemLeaderboard: (auth: string, slugOrId: string, signal?: AbortSignal) => request<LeaderboardRow[]>(auth, `/problems/${id(slugOrId)}/leaderboard`, { signal }),
   globalLeaderboard: (auth: string, signal?: AbortSignal) => request<GlobalLeaderboardRow[]>(auth, "/leaderboard", { signal }),
   profile: (auth: string, signal?: AbortSignal) => request<Profile>(auth, "/profile", { signal }),
+  publicProfile: (auth: string, username: string, signal?: AbortSignal) => request<Profile>(auth, `/users/${id(username)}/profile`, { signal }),
   globalDiscussion: (auth: string, signal?: AbortSignal) => request<ProblemDiscussionPost[]>(auth, "/discussions", { signal }),
   postGlobalDiscussion: (auth: string, body: string) => request<ProblemDiscussionPost>(auth, "/discussions", { method: "POST", body: JSON.stringify({ body }) }),
   discussion: (auth: string, problemId: string, signal?: AbortSignal) => request<ProblemDiscussionPost[]>(auth, `/problems/${id(problemId)}/discussion`, { signal }),

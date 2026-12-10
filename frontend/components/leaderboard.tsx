@@ -33,7 +33,7 @@ export function Leaderboard() {
         <thead><tr><th scope="col">#</th><th scope="col">User</th><th scope="col">Solved</th><th scope="col">Total score</th><th scope="col">Attempted</th><th scope="col">Runs</th></tr></thead>
         <tbody>{resource.data.map((row) => <tr key={row.userId}>
           <td className="numeric">{row.rank}</td>
-          <td className="mono">{row.userId}</td>
+          <td className="mono"><Link href={`/users/${encodeURIComponent(row.userId)}`}>{row.userId}</Link></td>
           <td className="numeric">{row.solved}</td>
           <td className="numeric">{row.totalScore}</td>
           <td className="numeric">{row.attempted}</td>
