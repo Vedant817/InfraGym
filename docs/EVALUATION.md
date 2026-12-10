@@ -116,3 +116,11 @@ means the practice was not in the original list and is now #8 in the ranking.
 - JCGM 100:2008, *Guide to the Expression of Uncertainty in Measurement*.
 - Thinking Machines Lab, *Defeating Nondeterminism in LLM Inference*, 2025
   (verify authors).
+
+## Status
+
+P0-P4 are implemented: the plan (this document), the golden set (`4315e14`),
+pinned provenance (`7a23801`), self-consistency with a recorded spread
+(`1ccaad7`) and inter-rater agreement metrics (`370ee62`). The deterministic
+score cannot vary by construction; what remains is labelled human data to check
+the judge against -- none was invented.
