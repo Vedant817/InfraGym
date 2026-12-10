@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Tests only. The judge calibration sweep drives thousands of evaluations through
+  ArchitectureEvaluationService, whose one INFO line per evaluation would bury the
+  printed calibration table in the surefire report. WARN keeps the table readable;
+  no test in this module asserts on logging.
+-->
+<configuration>
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{HH:mm:ss.SSS} %-5level %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+    <!-- The stub judge fails 5% of samples on purpose; the service's WARN per failure is
+         expected noise, not a finding. Real warnings from every other logger still show. -->
+    <logger name="com.archforge.ai.service.ArchitectureEvaluationService" level="ERROR"/>
+    <root level="WARN">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+</configuration>

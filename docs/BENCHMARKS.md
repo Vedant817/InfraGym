@@ -235,3 +235,68 @@ fold's scale, and exactness is a contract: the engine and the aggregator share
 `Distribution` so their p99s cannot disagree, and the telemetry tests assert
 exact values. The sketch would need its own tests weakened to land, for a memory
 win that does not exist at the real sample counts.
+
+## 6. LLM judge: self-consistency aggregation calibrated with a controlled stub
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/ai-evaluator -am \
+  -Dtest=JudgeCalibrationTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`JudgeCalibrationTest` cannot measure a live judge -- no model API key is
+configured in this environment -- so it measures the part that is code: the
+k-sample aggregation in `ArchitectureEvaluationService` and the agreement
+arithmetic in `AgreementMetrics`. The stub judge repeats the design's true band
+80% of the time, flips to a neighbouring band 20%, and fails 5%, from a fixed
+seed (20261211). Each of 200 designs is evaluated 5 times at k = 1, 3 and 5
+(3 000 batches), and every batch is checked against its draws alone: a spread
+is published exactly when a sample disagreed or a sample failed, the kept band
+is the majority (ties to the worse band), and the spread's attempted / failed /
+voted counts, distinct bands and min / max are what the draws imply. A batch
+where every sample failed is checked separately: the evaluation is degraded and
+publishes no spread, because there is no verdict to call unstable.
+
+| k | batches | repeat agreement | unstable batches | kept = true band | tie batches |
+| --: | --: | --: | --: | --: | --: |
+| 1 | 1000 | 0.205 | 0.000 | 0.746 | 0 |
+| 3 | 1000 | 0.545 | 0.559 | 0.873 | 95 |
+| 5 | 1000 | 0.785 | 0.745 | 0.956 | 52 |
+
+"Repeat agreement" is the fraction of designs whose five repeats all kept the
+same, non-null band. The k=1 row has no unstable batches by construction: one
+failed sample leaves no votes at all, so the batch is degraded rather than
+flagged.
+
+The same test cross-checks `AgreementMetrics` against contingency tables whose
+kappa it computes independently from the marginals (a different path from the
+utility's per-label loop), requiring 1e-9:
+
+| table | n | observed | expected | delta |
+| --- | --: | --: | --: | --: |
+| 2x2 classic | 50 | 0.400000 | 0.400000 | 0 |
+| 2x2 skewed | 30 | 0.666667 | 0.666667 | 0 |
+| 5-band ordinal | 62 | 0.675393 | 0.675393 | 0 |
+
+For the five ordinal bands (`strong`, `sound`, `needs work`, `at risk`, `not
+viable`) the test also computes the quadratic-weighted kappa with
+`w(i,j) = (i-j)^2/(K-1)^2`: **0.925926** (= 25/27, hand-computed) against
+0.675393 unweighted. Partial credit for a neighbouring band moves the
+coefficient from "substantial" to "almost perfect", which is the gap the
+research matrix's §5.3 names: production still reports the unweighted value.
+
+**Reading.** The aggregation's contract holds in every one of the 3 000
+batches: no disagreement or failed sample went unflagged, no stable batch was
+flagged, and every kept band matched the independently computed majority,
+including every tie (95 at k=3, 52 at k=5). What the table also shows is that
+the matrix's ">=90% repeat band agreement" is a statement about the judge's
+per-sample noise, not about the aggregation: at a 20% flip rate k=3 reaches only
+54.5% all-repeat agreement (k=5: 78.5%), while the kept band is the true band
+87.3% / 95.6% of the time. A real judge with a lower flip rate would clear 90%;
+this stub cannot, by construction.
+
+**Decision: KEEP.** The aggregation flags every disagreement, keeps the
+documented majority, and the agreement arithmetic matches independently
+computed kappa to 1e-9 (weighted 25/27 exactly). The remaining calibration work
+is external: a real judge's flip rate and human labels.

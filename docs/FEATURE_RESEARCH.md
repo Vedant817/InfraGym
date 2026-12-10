@@ -446,8 +446,12 @@ certain of are marked **(verify)**; no URLs were invented.
   repeated band agreement on designs that are not flagged, every disagreement
   flagged, and cost per evaluation recorded (not guessed).
 - **Decision: KEEP** -- the architecture (deterministic score, model as advisory
-  with recorded spread) is the right one; calibration is EVALUATE because it
-  needs labelled data that does not exist yet.
+  with recorded spread) is the right one. Calibrated with a controlled stub
+  (`JudgeCalibrationTest`, docs/BENCHMARKS.md 6): every disagreement and every
+  failed sample is flagged, the majority is kept with ties to the worse band,
+  and the agreement arithmetic reproduces hand-computed kappa to 1e-9. Kappa
+  against people stays EVALUATE because it needs labelled data that does not
+  exist yet.
 
 ### 5.3 Judge agreement metrics
 - **Where:** `services/ai-evaluator` -- `AgreementMetrics` (CLI).
