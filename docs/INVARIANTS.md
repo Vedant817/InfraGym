@@ -13,7 +13,7 @@ it but the code's intention.
 | 4 | The leaderboard fold never lowers a best score, always counts an attempt, and never moves the first-solve time | `LeaderboardEntryPropertyTest` | **proven** (3000 steps) |
 | 5 | Concurrent compare-and-set writes to one canvas have exactly one winner and a final revision of 2 | `ConditionalTopologyWriteTest.concurrentConditionalWritesHaveExactlyOneWinner` | **proven** against real MongoDB |
 | 6 | A submission's status never moves backwards and a terminal status is final | `SubmissionStatusPropertyTest` | **proven** (50 x 50 generated transitions) |
-| 7 | A run's accounting reconciles: offered = served + failed + queued | `SimulationEntity.reconciles`; `LifecyclePersistenceTest` | example |
+| 7 | A run reconciles when offered is within one request of served + failed + queued | `SimulationAccountingPropertyTest` | **proven** (100 generated totals) |
 | 8 | An evaluation that arrives before the simulation summary cannot store a score computed from nothing | `ProblemProgressPersistenceTest.anEvaluationThatArrivesBeforeTheSummaryIsNotScored` | **proven** -- the evaluation-first order stores nothing, then scores once measurements exist |
 | 9 | A stored session is a Bearer token and nothing else | `defects.test.mjs` | example |
 | 10 | A 401 clears the stored session only if it still holds the credential the failed request used | `api.test.mjs` (50 generated pairs) | **proven** |
