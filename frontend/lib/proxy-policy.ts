@@ -19,6 +19,9 @@ export function allowedRoute(parts: string[], method: string): boolean {
     }
     return false;
   }
+  if (resource === "discussions") {
+    return parts.length === 1 && (method === "GET" || method === "POST");
+  }
   if (resource === "leaderboard") {
     return parts.length === 1 && method === "GET";
   }
