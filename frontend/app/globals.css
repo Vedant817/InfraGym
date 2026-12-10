@@ -291,3 +291,20 @@ a { text-decoration-thickness: 1px; }
 .finding h3 { margin-bottom: 4px; }
 .findings-list li { padding: 8px 0; }
 .run-form label, .filter-row label { font-size: 12px; letter-spacing: .2px; }
+
+/* ---------------------------------------------------------------------------
+   Design pass 4: what the 390px captures expose.
+   The header's five nav links plus the brand do not fit a phone at the desktop
+   gap, and the catalog filter row kept its four desktop columns below 850px.
+--------------------------------------------------------------------------- */
+@media (max-width: 620px) {
+  .app-header { flex-wrap: wrap; gap: 8px 14px; padding: 10px 14px; }
+  .app-header nav { gap: 10px 16px; flex-wrap: wrap; font-size: 13px; }
+  .brand { font-size: 18px; }
+  .filter-row { grid-template-columns: 1fr; }
+  .problem-row-meta { align-items: flex-start; flex-direction: row; flex-wrap: wrap; }
+  .section-heading .actions { width: 100%; }
+  .section-heading .actions > * { flex: 1 1 auto; text-align: center; }
+  table { font-size: 11px; }
+  th, td { padding: 8px 7px; }
+}
