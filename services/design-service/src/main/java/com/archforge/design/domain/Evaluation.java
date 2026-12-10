@@ -18,6 +18,10 @@ import java.util.UUID;
  * which prompt and which sampling settings produced it. A score that moved between two runs
  * of the same design is only explainable if those are stored with it, and both are nullable
  * because an evaluation recorded before they existed has no provenance to report.
+ *
+ * <p>{@code narrativeSpread} is the model disagreeing with itself across samples. Nullable
+ * because a stable narrative has no spread -- and null is exactly what the run page reads as
+ * "stable", so an empty object must never stand in for it.
  */
 public record Evaluation(
         UUID id,
@@ -36,6 +40,7 @@ public record Evaluation(
         String model,
         String promptVersion,
         Map<String, Object> modelParameters,
+        ArchitectureEvaluationEvent.NarrativeSpread narrativeSpread,
         long latencyMs,
         int promptTokens,
         int completionTokens,

@@ -48,6 +48,18 @@ public class ArchitectureEvaluationService {
     static final int AWAIT_TIMEOUT_SECONDS = 15;
 
     /**
+     * The model's verdict bands, best to worst.
+     *
+     * <p>Ordered so {@code min} and {@code max} in a recorded spread mean the same thing to
+     * every run and every reader: the best band any sample gave and the worst. A value
+     * outside this list -- a model that answered in prose instead of a band -- sorts after
+     * the known ones and then alphabetically, so it is still comparable rather than
+     * silently dropped from the spread.
+     */
+    private static final List<String> VERDICT_BANDS =
+            List.of("strong", "sound", "needs work", "at risk", "not viable");
+
+    /**
      * Runs the model off the listener thread.
      *
      * <p>The listener thread is shared by every evaluation this instance is handling. A model
@@ -112,12 +124,13 @@ public class ArchitectureEvaluationService {
         }
         List<ArchitectureEvaluationEvent.KnowledgeReference> references = retrieval.references();
 
-        // Step 3: the narrative, on a budget, contributing at most.
-        NarrativeModel.Narrative narrative = narrativeModel(properties.isModelEnabled()
+        // Step 3: the narrative, on a budget, contributing at most. Sampled k times so the
+        // model's own disagreement is recorded rather than hidden behind one draw.
+        SampledNarrative narrative = narrativeModel(properties.isModelEnabled()
                 ? summary : null, analysis, references, startedAt);
 
-        ArchitectureEvaluationEvent event = merge(summary, analysis, narrative, references,
-                evaluationId, System.nanoTime() - startedAt);
+        ArchitectureEvaluationEvent event = merge(summary, analysis, narrative.narrative(),
+                narrative.spread(), references, evaluationId, System.nanoTime() - startedAt);
 
         resultPublisher.publish(event);
         lifecyclePublisher.completed(summary, evaluationId, event.degraded(),
@@ -139,58 +152,206 @@ public class ArchitectureEvaluationService {
      * computed and waiting; the prose is a bonus on top of it. Making a user wait minutes
      * for the bonus is strictly worse than publishing the measurements now and the commentary
      * never -- so the budget is enforced, not merely hoped for.
+     *
+     * <p>The k samples run in parallel under that one budget rather than one after another:
+     * self-consistency is meant to make disagreement visible, not to multiply the time a
+     * reader waits for prose. With no model there is nothing to sample, so the path stays
+     * exactly as it was -- one unavailable narrative and a degraded evaluation.
      */
-    private NarrativeModel.Narrative narrativeModel(SimulationSummaryEvent summary,
-                                                   ArchitectureAnalysis analysis,
-                                                   List<ArchitectureEvaluationEvent.KnowledgeReference> references,
-                                                   long startedAtNanos) {
+    private SampledNarrative narrativeModel(SimulationSummaryEvent summary,
+                                            ArchitectureAnalysis analysis,
+                                            List<ArchitectureEvaluationEvent.KnowledgeReference> references,
+                                            long startedAtNanos) {
         if (!properties.isModelEnabled()) {
             meterRegistry.counter("evaluator.model.disabled").increment();
-            return NarrativeModel.Narrative.unavailable(
+            return SampledNarrative.single(NarrativeModel.Narrative.unavailable(
                     "No narrative was generated: the model is disabled by configuration. The "
-                            + "score, verdict and findings below are the complete arithmetic evaluation.");
+                            + "score, verdict and findings below are the complete arithmetic evaluation."));
         }
         if (!narrativeModel.available()) {
             meterRegistry.counter("evaluator.model.unavailable").increment();
-            return NarrativeModel.Narrative.unavailable(
+            return SampledNarrative.single(NarrativeModel.Narrative.unavailable(
                     "No narrative was generated: no model is configured or reachable. The score, "
-                            + "verdict and findings below are the complete arithmetic evaluation.");
+                            + "verdict and findings below are the complete arithmetic evaluation."));
         }
 
-        CompletableFuture<NarrativeModel.Narrative> future =
-                CompletableFuture.supplyAsync(
-                        () -> narrativeModel.narrate(summary, analysis, references), modelExecutor);
+        int samples = properties.effectiveSelfConsistencySamples();
+        List<CompletableFuture<NarrativeModel.Narrative>> futures = new ArrayList<>(samples);
+        for (int sample = 0; sample < samples; sample++) {
+            futures.add(CompletableFuture.supplyAsync(
+                    () -> narrativeModel.narrate(summary, analysis, references), modelExecutor));
+        }
+
+        List<NarrativeModel.Narrative> answered = new ArrayList<>(samples);
+        long deadline = System.nanoTime()
+                + TimeUnit.MILLISECONDS.toNanos(properties.getModelTimeoutMillis());
         try {
-            NarrativeModel.Narrative narrative = future.get(
-                    properties.getModelTimeoutMillis(), TimeUnit.MILLISECONDS);
-            meterRegistry.counter("evaluator.model.succeeded").increment();
-            return narrative;
+            for (CompletableFuture<NarrativeModel.Narrative> future : futures) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    throw new TimeoutException();
+                }
+                answered.add(future.get(remaining, TimeUnit.NANOSECONDS));
+            }
         } catch (TimeoutException e) {
-            future.cancel(true);
+            cancel(futures);
             meterRegistry.counter("evaluator.model.timeout").increment();
-            log.warn("Model did not respond within {} ms for simulation {}; publishing the "
-                            + "deterministic evaluation without it",
-                    properties.getModelTimeoutMillis(), analysis.overallScore() >= 0
-                            ? "under evaluation" : "unknown");
-            return NarrativeModel.Narrative.unavailable(String.format(Locale.ROOT,
+            log.warn("Model did not respond within {} ms for the evaluation in progress; "
+                            + "publishing the deterministic evaluation without it",
+                    properties.getModelTimeoutMillis());
+            return SampledNarrative.single(NarrativeModel.Narrative.unavailable(String.format(
+                    Locale.ROOT,
                     "No narrative was generated: the model did not respond within %d ms. The "
                             + "score, verdict and findings below are the complete arithmetic "
                             + "evaluation and are unaffected.",
-                    properties.getModelTimeoutMillis()));
+                    properties.getModelTimeoutMillis())));
         } catch (ExecutionException e) {
+            cancel(futures);
             meterRegistry.counter("evaluator.model.failed").increment();
             log.warn("Model call failed: {}", e.getCause() == null ? e.getMessage()
                     : e.getCause().getMessage());
-            return NarrativeModel.Narrative.unavailable(
+            return SampledNarrative.single(NarrativeModel.Narrative.unavailable(
                     "No narrative was generated: the model call failed (" + e.getMessage()
                             + "). The score, verdict and findings below are the complete "
-                            + "arithmetic evaluation and are unaffected.");
+                            + "arithmetic evaluation and are unaffected."));
         } catch (InterruptedException e) {
+            cancel(futures);
             Thread.currentThread().interrupt();
             meterRegistry.counter("evaluator.model.interrupted").increment();
-            return NarrativeModel.Narrative.unavailable(
-                    "No narrative was generated: the evaluation was interrupted.");
+            return SampledNarrative.single(NarrativeModel.Narrative.unavailable(
+                    "No narrative was generated: the evaluation was interrupted."));
         }
+
+        meterRegistry.counter("evaluator.model.succeeded").increment();
+        return combine(answered);
+    }
+
+    private static void cancel(List<CompletableFuture<NarrativeModel.Narrative>> futures) {
+        for (CompletableFuture<NarrativeModel.Narrative> future : futures) {
+            future.cancel(true);
+        }
+    }
+
+    /**
+     * The kept narrative and, when the samples disagreed, the spread that says so.
+     *
+     * <p>Paired rather than folded into {@link NarrativeModel.Narrative} because the spread is
+     * something the service measured <em>about</em> the model, not something the model said
+     * about the design -- and the model's contribution must stay a pure description of the run.
+     */
+    private record SampledNarrative(NarrativeModel.Narrative narrative,
+                                    ArchitectureEvaluationEvent.NarrativeSpread spread) {
+
+        static SampledNarrative single(NarrativeModel.Narrative narrative) {
+            return new SampledNarrative(narrative, null);
+        }
+    }
+
+    /**
+     * Reduces the samples to one narrative, and records how far they disagreed.
+     *
+     * <p>The agreement rule is exact equality of the model's own suggested band. If every
+     * sample that committed to one agrees, the first of them is kept and nothing is recorded.
+     * If they differ, the value with the most votes is kept -- ties go to the worse band,
+     * because a judge that cannot decide between "sound" and "needs work" should not be
+     * reported as the friendlier one -- and a {@link ArchitectureEvaluationEvent.NarrativeSpread}
+     * carries the distinct values and the best/worst ends. A sample that returned no band does
+     * not vote; silence is not agreement.
+     *
+     * <p>The arithmetic's score and verdict are not inputs here at all. This chooses prose and
+     * records a spread; it has no way to change a measurement.
+     */
+    private static SampledNarrative combine(List<NarrativeModel.Narrative> samples) {
+        Map<String, Long> votes = new LinkedHashMap<>();
+        for (NarrativeModel.Narrative sample : samples) {
+            if (sample.suggestedVerdict() != null) {
+                votes.merge(sample.suggestedVerdict(), 1L, Long::sum);
+            }
+        }
+
+        NarrativeModel.Narrative kept = samples.get(0);
+        if (votes.isEmpty()) {
+            return new SampledNarrative(totals(kept, samples), null);
+        }
+
+        String majority = majority(votes);
+        for (NarrativeModel.Narrative sample : samples) {
+            if (majority.equals(sample.suggestedVerdict())) {
+                kept = sample;
+                break;
+            }
+        }
+        NarrativeModel.Narrative narrative = totals(kept, samples);
+        if (votes.size() == 1) {
+            return new SampledNarrative(narrative, null);
+        }
+
+        List<String> distinct = votes.keySet().stream()
+                .sorted(ArchitectureEvaluationService::byBand)
+                .toList();
+        return new SampledNarrative(narrative, new ArchitectureEvaluationEvent.NarrativeSpread(
+                votes.values().stream().mapToInt(Long::intValue).sum(),
+                majority,
+                distinct,
+                distinct.get(0),
+                distinct.get(distinct.size() - 1)));
+    }
+
+    /** The most-voted band; a tie goes to the worse one. */
+    private static String majority(Map<String, Long> votes) {
+        String majority = null;
+        for (Map.Entry<String, Long> vote : votes.entrySet()) {
+            if (majority == null
+                    || vote.getValue() > votes.get(majority)
+                    || (vote.getValue().equals(votes.get(majority))
+                            && byBand(vote.getKey(), majority) > 0)) {
+                majority = vote.getKey();
+            }
+        }
+        return majority;
+    }
+
+    /**
+     * Orders two model bands best first.
+     *
+     * <p>Known bands follow {@link #VERDICT_BANDS}; anything else sorts after them, then
+     * alphabetically. Deterministic on purpose: the ordering decides the recorded min and max,
+     * so an ordering that depended on hash order would give the same samples different spread
+     * bounds on different runs.
+     */
+    private static int byBand(String left, String right) {
+        int leftRank = bandRank(left);
+        int rightRank = bandRank(right);
+        return leftRank != rightRank ? Integer.compare(leftRank, rightRank)
+                : left.compareTo(right);
+    }
+
+    private static int bandRank(String band) {
+        int index = VERDICT_BANDS.indexOf(band);
+        return index < 0 ? VERDICT_BANDS.size() : index;
+    }
+
+    /**
+     * The kept prose with the cost of every sample attached.
+     *
+     * <p>Tokens are summed because every sample was a real call and the evaluation paid for
+     * all of them; latency is the longest, because the samples ran in parallel and the wall
+     * time is the slowest one's, not their sum. Reporting only the kept sample's tokens would
+     * understate what producing this verdict cost by a factor of k.
+     */
+    private static NarrativeModel.Narrative totals(NarrativeModel.Narrative kept,
+                                                   List<NarrativeModel.Narrative> samples) {
+        int promptTokens = 0;
+        int completionTokens = 0;
+        long latencyMs = 0;
+        for (NarrativeModel.Narrative sample : samples) {
+            promptTokens += sample.promptTokens();
+            completionTokens += sample.completionTokens();
+            latencyMs = Math.max(latencyMs, sample.latencyMs());
+        }
+        return new NarrativeModel.Narrative(kept.summary(), kept.verdictRationale(),
+                kept.suggestedVerdict(), kept.additionalFindings(), kept.questionForUser(),
+                latencyMs, promptTokens, completionTokens, kept.model());
     }
 
     /**
@@ -205,6 +366,7 @@ public class ArchitectureEvaluationService {
     private ArchitectureEvaluationEvent merge(SimulationSummaryEvent summary,
                                               ArchitectureAnalysis analysis,
                                               NarrativeModel.Narrative narrative,
+                                              ArchitectureEvaluationEvent.NarrativeSpread spread,
                                               List<ArchitectureEvaluationEvent.KnowledgeReference> references,
                                               String evaluationId,
                                               long elapsedNanos) {
@@ -261,7 +423,8 @@ public class ArchitectureEvaluationService {
                 degraded ? narrative.summary() : null,
                 java.time.Instant.now(),
                 properties.getPromptVersion(),
-                modelParameters());
+                modelParameters(),
+                spread);
     }
 
     /**

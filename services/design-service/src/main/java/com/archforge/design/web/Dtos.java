@@ -155,6 +155,7 @@ public final class Dtos {
             String model,
             String promptVersion,
             Map<String, Object> modelParameters,
+            NarrativeSpreadView narrativeSpread,
             long latencyMs,
             String worstFinding,
             List<String> strengths,
@@ -165,6 +166,21 @@ public final class Dtos {
             List<String> references,
             List<String> warnings,
             java.time.Instant evaluatedAt) {
+    }
+
+    /**
+     * How far the model's own verdict moved between samples.
+     *
+     * <p>Absent when the narrative was stable or no model ran. Its presence is the whole
+     * signal the run page needs for an "unstable" badge, so it is a nullable field rather
+     * than a flag plus optional detail that a caller could set inconsistently.
+     */
+    public record NarrativeSpreadView(
+            int sampleCount,
+            String keptVerdict,
+            List<String> distinctVerdicts,
+            String minVerdict,
+            String maxVerdict) {
     }
 
     /** The component limiting the run, with the measurement that proves it. */

@@ -50,6 +50,7 @@ class ArchitectureEvaluationEventTest {
 
         assertThat(event.promptVersion()).isNull();
         assertThat(event.modelParameters()).isNull();
+        assertThat(event.narrativeSpread()).isNull();
         assertThat(event.overallScore()).isEqualTo(82);
         assertThat(event.findings()).isEmpty();
         assertThat(event.evaluatedAt()).isEqualTo(Instant.parse("2026-01-01T00:00:00Z"));
@@ -61,7 +62,9 @@ class ArchitectureEvaluationEventTest {
                 "event-1", "correlation-1", "evaluation-1", "simulation-1", "submission-1",
                 82, "sound", "Measured result", List.of(), List.of(), List.of(), List.of(),
                 List.of(), List.of(), "none", 12, 0, 0, true, "No model", Instant.now(),
-                "7", Map.of("temperature", 0.0, "maxTokens", 512));
+                "7", Map.of("temperature", 0.0, "maxTokens", 512),
+                new ArchitectureEvaluationEvent.NarrativeSpread(3, "needs work",
+                        List.of("needs work", "at risk"), "needs work", "at risk"));
 
         ArchitectureEvaluationEvent read =
                 mapper.readValue(mapper.writeValueAsString(event),
@@ -71,5 +74,7 @@ class ArchitectureEvaluationEventTest {
         assertThat(read.modelParameters())
                 .containsEntry("temperature", 0.0)
                 .containsEntry("maxTokens", 512);
+        assertThat(read.narrativeSpread())
+                .isEqualTo(event.narrativeSpread());
     }
 }

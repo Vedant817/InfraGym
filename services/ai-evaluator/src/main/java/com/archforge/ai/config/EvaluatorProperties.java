@@ -33,7 +33,7 @@ public class EvaluatorProperties {
      * changes what the model is asked for: a prompt change that is not reflected here turns
      * the provenance into decoration.
      */
-    private String promptVersion = "1";
+    private String promptVersion = "2";
 
     /**
      * How long the model may take before the deterministic evaluation is published instead.
@@ -43,6 +43,27 @@ public class EvaluatorProperties {
      * is strictly worse than publishing the measurements and a short verdict now.
      */
     private long modelTimeoutMillis = 20_000;
+
+    /**
+     * How many times the model is asked the same question, for self-consistency.
+     *
+     * <p>A judge given the same design twice can say "needs work" and then "at risk". Sampling
+     * it k times and requiring its own verdict to agree turns that from an invisible
+     * inconsistency into a recorded spread: the majority is kept and the disagreement is
+     * published, never averaged into one authoritative number. The samples run in parallel
+     * under the single {@link #modelTimeoutMillis} budget, so k raises the cost of the call
+     * but not the time a reader waits.
+     *
+     * <p>Three is the default because two samples can only tie, and a tie has no majority to
+     * keep. When no model is configured there is nothing to sample and the service stays at
+     * one call -- the evaluation is degraded exactly as it was before this existed.
+     */
+    private int selfConsistencySamples = 3;
+
+    /** The sample count actually used: at least one, whatever the configuration says. */
+    public int effectiveSelfConsistencySamples() {
+        return Math.max(1, selfConsistencySamples);
+    }
 
     private final DeterministicEvaluator.Thresholds thresholds = DeterministicEvaluator.Thresholds.defaults();
 

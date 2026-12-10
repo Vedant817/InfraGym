@@ -361,6 +361,7 @@ public final class EvaluationPrompt {
                 Reference specific numbers.",
                   "verdictRationale": "2-3 sentences on why the computed score is what it is, \
                 from the measurements.",
+                  "suggestedVerdict": "strong | sound | needs work | at risk | not viable",
                   "additionalFindings": [
                     {
                       "title": "short claim",
@@ -381,6 +382,12 @@ public final class EvaluationPrompt {
                 this run that supports it and it is not already listed above. An empty array \
                 is the correct and expected answer when the established findings already \
                 cover it. Do not restate the established findings here.
+
+                suggestedVerdict is your own band for this design from the evidence, chosen \
+                from exactly the five labels above -- it may match the computed verdict and it \
+                does not revise it. It is asked for so repeated samples can be checked against \
+                each other: a judge that gives two different bands for the same design is not \
+                a measurement, and the disagreement is reported rather than hidden.
                 """;
     }
 

@@ -11,6 +11,7 @@ import com.archforge.design.repository.SimulationRepository;
 import com.archforge.design.repository.SubmissionEventRepository;
 import com.archforge.design.repository.SubmissionRepository;
 import com.archforge.design.service.ProblemService;
+import com.archforge.contracts.event.ArchitectureEvaluationEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -277,6 +278,7 @@ public class SubmissionController {
                 evaluation.id(), evaluation.overallScore(), evaluation.verdict(),
                 evaluation.summary(), evaluation.degraded(), evaluation.degradedReason(),
                 evaluation.model(), evaluation.promptVersion(), evaluation.modelParameters(),
+                toNarrativeSpread(evaluation.narrativeSpread()),
                 evaluation.latencyMs(),
                 worst == null ? null : worst.title(),
                 evaluation.strengths(), evaluation.weaknesses(), evaluation.recommendations(),
@@ -298,6 +300,19 @@ public class SubmissionController {
                         .toList(),
                 evaluation.warnings(),
                 evaluation.evaluatedAt());
+    }
+
+    /**
+     * The model's spread as the API reports it, or null when the narrative was stable.
+     *
+     * <p>Mapped field by field rather than exposing the event record: this package's DTOs are
+     * the API, and an API that changes whenever a Kafka contract does is not one.
+     */
+    static Dtos.NarrativeSpreadView toNarrativeSpread(
+            ArchitectureEvaluationEvent.NarrativeSpread spread) {
+        return spread == null ? null : new Dtos.NarrativeSpreadView(spread.sampleCount(),
+                spread.keptVerdict(), spread.distinctVerdicts(), spread.minVerdict(),
+                spread.maxVerdict());
     }
 
     /**

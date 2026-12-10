@@ -42,12 +42,17 @@ public interface NarrativeModel {
      * <p>Never null. Every field is defaulted rather than optional, because the alternative
      * is a null check at every consumer.
      *
+     * @param suggestedVerdict the band the model itself would assign, normalised to lower
+     *                         case, or null when it did not commit to one. It is the value
+     *                         self-consistency compares across samples; it never reaches the
+     *                         published verdict, which stays the arithmetic's
      * @param additionalFindings findings the model raised that the arithmetic did not, and
      *                           which must each carry a measurement as evidence
      */
     record Narrative(
             String summary,
             String verdictRationale,
+            String suggestedVerdict,
             List<ArchitectureEvaluationEvent.Finding> additionalFindings,
             String questionForUser,
             long latencyMs,
@@ -59,6 +64,13 @@ public interface NarrativeModel {
             summary = summary == null || summary.isBlank()
                     ? "" : summary.trim();
             verdictRationale = verdictRationale == null ? "" : verdictRationale.trim();
+            if (suggestedVerdict == null || suggestedVerdict.isBlank()) {
+                suggestedVerdict = null;
+            } else {
+                suggestedVerdict = suggestedVerdict.trim()
+                        .toLowerCase(java.util.Locale.ROOT)
+                        .replaceAll("\\s+", " ");
+            }
             additionalFindings = additionalFindings == null
                     ? List.of() : List.copyOf(additionalFindings);
             questionForUser = questionForUser == null || questionForUser.isBlank()
@@ -67,7 +79,7 @@ public interface NarrativeModel {
         }
 
         public static Narrative unavailable(String reason) {
-            return new Narrative(reason, "", List.of(), null, 0, 0, 0, "none");
+            return new Narrative(reason, "", null, List.of(), null, 0, 0, 0, "none");
         }
     }
 }

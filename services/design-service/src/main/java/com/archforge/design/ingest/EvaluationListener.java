@@ -118,6 +118,7 @@ public class EvaluationListener {
                 event.model(),
                 event.promptVersion(),
                 event.modelParameters(),
+                event.narrativeSpread(),
                 event.latencyMs(),
                 event.promptTokens(),
                 event.completionTokens(),

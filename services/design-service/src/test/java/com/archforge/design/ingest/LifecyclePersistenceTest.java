@@ -180,7 +180,7 @@ class LifecyclePersistenceTest {
         var result = new ArchitectureEvaluationEvent(UUID.randomUUID().toString(), submission.getId().toString(),
                 evaluationId.toString(), simulationId, submission.getId().toString(), 82, "sound", "Measured result",
                 List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), "none", 12, 0, 0, true, "No model", Instant.now(),
-                "1", Map.of("temperature", 0.2, "maxTokens", 2000));
+                "1", Map.of("temperature", 0.2, "maxTokens", 2000), null);
         evaluation.onResult(mapper.writeValueAsString(result));
         assertThat(evaluations.findLatestForSubmission(submission.getId())).isPresent();
         var late = new SubmissionLifecycleEvent(UUID.randomUUID().toString(), submission.getId().toString(), submission.getId().toString(),
@@ -205,6 +205,12 @@ class LifecyclePersistenceTest {
         assertThat(first.modelParameters())
                 .containsEntry("temperature", 0.0)
                 .containsEntry("maxTokens", 512);
+        assertThat(first.narrativeSpread())
+                .as("the model's disagreement survives beside the score it did not change")
+                .isNotNull()
+                .extracting(ArchitectureEvaluationEvent.NarrativeSpread::keptVerdict,
+                        ArchitectureEvaluationEvent.NarrativeSpread::maxVerdict)
+                .containsExactly("needs work", "at risk");
 
         // Redelivery replaces the row rather than accumulating: the second message's
         // provenance is the one that describes the stored score.
@@ -227,7 +233,9 @@ class LifecyclePersistenceTest {
                 submission.getId().toString(), evaluationId.toString(), simulationId,
                 submission.getId().toString(), 82, "sound", "Measured result",
                 List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), "gpt-test",
-                12, 0, 0, false, null, evaluatedAt, promptVersion, parameters);
+                12, 0, 0, false, null, evaluatedAt, promptVersion, parameters,
+                new ArchitectureEvaluationEvent.NarrativeSpread(3, "needs work",
+                        List.of("needs work", "at risk"), "needs work", "at risk"));
     }
 
     @Test

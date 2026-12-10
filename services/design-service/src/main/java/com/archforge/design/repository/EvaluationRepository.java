@@ -38,10 +38,11 @@ public class EvaluationRepository {
     private static final String UPSERT = """
             INSERT INTO evaluations (id, submission_id, simulation_id, overall_score, verdict,
                 summary, strengths, weaknesses, recommendations, bottlenecks, references_doc,
-                warnings, model, prompt_version, model_parameters, latency_ms, prompt_tokens,
-                completion_tokens, degraded, degraded_reason, evaluated_at, recorded_at)
+                warnings, model, prompt_version, model_parameters, narrative_spread,
+                latency_ms, prompt_tokens, completion_tokens, degraded, degraded_reason,
+                evaluated_at, recorded_at)
             VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb,
-                    ?::jsonb, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, now())
+                    ?::jsonb, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?, ?, now())
             ON CONFLICT (id) DO UPDATE SET
                 overall_score = EXCLUDED.overall_score,
                 verdict = EXCLUDED.verdict,
@@ -55,6 +56,7 @@ public class EvaluationRepository {
                 model = EXCLUDED.model,
                 prompt_version = EXCLUDED.prompt_version,
                 model_parameters = EXCLUDED.model_parameters,
+                narrative_spread = EXCLUDED.narrative_spread,
                 latency_ms = EXCLUDED.latency_ms,
                 prompt_tokens = EXCLUDED.prompt_tokens,
                 completion_tokens = EXCLUDED.completion_tokens,
@@ -105,6 +107,7 @@ public class EvaluationRepository {
                 evaluation.model(),
                 evaluation.promptVersion(),
                 jsonObject(evaluation.modelParameters()),
+                jsonObject(evaluation.narrativeSpread()),
                 evaluation.latencyMs(),
                 evaluation.promptTokens(),
                 evaluation.completionTokens(),
@@ -151,8 +154,9 @@ public class EvaluationRepository {
         List<Evaluation> found = jdbc.query("""
                 SELECT id, submission_id, simulation_id, overall_score, verdict, summary,
                        strengths, weaknesses, recommendations, bottlenecks, references_doc,
-                       warnings, model, prompt_version, model_parameters, latency_ms,
-                       prompt_tokens, completion_tokens, degraded, degraded_reason, evaluated_at
+                       warnings, model, prompt_version, model_parameters, narrative_spread,
+                       latency_ms, prompt_tokens, completion_tokens, degraded, degraded_reason,
+                       evaluated_at
                 FROM evaluations WHERE id = ?
                 """, (rs, rowNum) -> new Evaluation(
                         rs.getObject("id", UUID.class),
@@ -175,6 +179,7 @@ public class EvaluationRepository {
                         rs.getString("model"),
                         rs.getString("prompt_version"),
                         readParameters(rs.getString("model_parameters")),
+                        readSpread(rs.getString("narrative_spread")),
                         rs.getLong("latency_ms"),
                         rs.getInt("prompt_tokens"),
                         rs.getInt("completion_tokens"),
@@ -192,6 +197,7 @@ public class EvaluationRepository {
                 evaluation.bottlenecks(), findingsOf(evaluation.id()),
                 evaluation.references(), evaluation.warnings(), evaluation.model(),
                 evaluation.promptVersion(), evaluation.modelParameters(),
+                evaluation.narrativeSpread(),
                 evaluation.latencyMs(), evaluation.promptTokens(), evaluation.completionTokens(),
                 evaluation.degraded(), evaluation.degradedReason(), evaluation.evaluatedAt()));
     }
@@ -239,19 +245,20 @@ public class EvaluationRepository {
     /**
      * A jsonb object column, or SQL NULL when there is nothing recorded.
      *
-     * <p>NULL rather than {@code {}} for the same reason the migration leaves the column
-     * nullable: an evaluation from before provenance existed has no parameters, and an empty
-     * object would claim it ran with none. The list columns use an empty array because "no
-     * findings" is a fact; "no parameters" is not.
+     * <p>NULL rather than {@code {}} for the same reason the migrations leave the columns
+     * nullable: an evaluation from before provenance existed has no parameters, and a stable
+     * one has no spread. An empty object would claim it ran with none / that samples were
+     * taken and agreed. The list columns use an empty array because "no findings" is a fact;
+     * "no parameters" is not.
      */
-    private String jsonObject(Map<String, ?> value) {
-        if (value == null || value.isEmpty()) {
+    private String jsonObject(Object value) {
+        if (value == null || (value instanceof Map<?, ?> map && map.isEmpty())) {
             return null;
         }
         try {
             return objectMapper.writeValueAsString(value);
         } catch (Exception e) {
-            log.debug("Unserialisable model parameters, recording none: {}", e.getMessage());
+            log.debug("Unserialisable jsonb object, recording none: {}", e.getMessage());
             return null;
         }
     }
@@ -275,6 +282,30 @@ public class EvaluationRepository {
             log.debug("Unreadable stored model parameters, reading them as empty: {}",
                     e.getMessage());
             return Map.of();
+        }
+    }
+
+    /**
+     * Reads the recorded model spread, or null.
+     *
+     * <p>Null rather than an empty spread when absent or unreadable: an empty spread would say
+     * samples were taken and agreed, which is a claim the stored bytes do not support -- and
+     * the run page shows the unstable badge on presence, so a fabricated empty one would be a
+     * false alarm rather than a harmless default.
+     */
+    private com.archforge.contracts.event.ArchitectureEvaluationEvent.NarrativeSpread
+            readSpread(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(json,
+                    com.archforge.contracts.event.ArchitectureEvaluationEvent
+                            .NarrativeSpread.class);
+        } catch (Exception e) {
+            log.debug("Unreadable stored narrative spread, reading it as absent: {}",
+                    e.getMessage());
+            return null;
         }
     }
 

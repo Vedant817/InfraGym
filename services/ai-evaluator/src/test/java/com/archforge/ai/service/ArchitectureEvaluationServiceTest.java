@@ -19,6 +19,7 @@ import org.mockito.ArgumentMatchers;
 
 import java.util.List;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.SoftAssertions.assertSoftly;
@@ -101,7 +102,7 @@ class ArchitectureEvaluationServiceTest {
 
             NarrativeModel stubborn = modelReturning(new NarrativeModel.Narrative(
                     "This architecture is production-ready and needs no changes whatsoever.",
-                    "", List.of(), null, 1, 10, 10, "stubborn"));
+                    "", null, List.of(), null, 1, 10, 10, "stubborn"));
 
             ArchitectureEvaluationEvent published = service(stubborn).evaluate(summary);
 
@@ -131,7 +132,7 @@ class ArchitectureEvaluationServiceTest {
             ArchitectureAnalysis expected = evaluator.analyse(summary);
 
             NarrativeModel chatty = modelReturning(new NarrativeModel.Narrative(
-                    "summary", "rationale",
+                    "summary", "rationale", null,
                     List.of(new ArchitectureEvaluationEvent.Finding("model-1",
                             ArchitectureEvaluationEvent.Severity.CRITICAL, "capacity",
                             "The database is undersized", "detail",
@@ -348,6 +349,130 @@ class ArchitectureEvaluationServiceTest {
                     .containsEntry("temperature", 0.2)
                     .containsEntry("maxTokens", 2_000);
         }
+    }
+
+    @Nested
+    @DisplayName("self-consistency")
+    class SelfConsistency {
+
+        @Test
+        @DisplayName("agreeing samples keep the verdict and record no spread")
+        void agreementIsNotFlagged() {
+            SimulationSummaryEvent summary = badRun();
+            ArchitectureAnalysis expected = evaluator.analyse(summary);
+
+            ArchitectureEvaluationEvent published = service(samplingModel(
+                    sampled("needs work", "agreed narrative"),
+                    sampled("needs work", "agreed narrative"),
+                    sampled("needs work", "agreed narrative"))).evaluate(summary);
+
+            assertSoftly(softly -> {
+                softly.assertThat(published.narrativeSpread())
+                        .as("agreement needs no spread: absence is what the page reads as stable")
+                        .isNull();
+                softly.assertThat(published.summary()).contains("agreed narrative");
+                softly.assertThat(published.overallScore())
+                        .as("the arithmetic is not sampled")
+                        .isEqualTo(expected.overallScore());
+                softly.assertThat(published.verdict()).isEqualTo(expected.verdict());
+            });
+        }
+
+        @Test
+        @DisplayName("disagreeing samples keep the majority and publish the spread")
+        void disagreementPublishesTheSpread() {
+            SimulationSummaryEvent summary = badRun();
+            ArchitectureAnalysis expected = evaluator.analyse(summary);
+
+            ArchitectureEvaluationEvent published = service(samplingModel(
+                    sampled("at risk", "minority narrative"),
+                    sampled("needs work", "majority narrative"),
+                    sampled("needs work", "majority narrative"))).evaluate(summary);
+
+            assertSoftly(softly -> {
+                ArchitectureEvaluationEvent.NarrativeSpread spread = published.narrativeSpread();
+                softly.assertThat(spread).isNotNull();
+                softly.assertThat(spread.sampleCount()).isEqualTo(3);
+                softly.assertThat(spread.keptVerdict()).isEqualTo("needs work");
+                softly.assertThat(spread.distinctVerdicts())
+                        .containsExactly("needs work", "at risk");
+                softly.assertThat(spread.minVerdict()).isEqualTo("needs work");
+                softly.assertThat(spread.maxVerdict()).isEqualTo("at risk");
+                softly.assertThat(published.summary())
+                        .as("the majority's prose is kept, not the minority's")
+                        .contains("majority narrative")
+                        .doesNotContain("minority narrative");
+                softly.assertThat(published.overallScore())
+                        .as("the deterministic score is untouched by any sample")
+                        .isEqualTo(expected.overallScore());
+                softly.assertThat(published.verdict()).isEqualTo(expected.verdict());
+            });
+        }
+
+        @Test
+        @DisplayName("the configured k decides how many samples are taken, and a tie keeps the worse band")
+        void sampleCountIsConfigurable() {
+            EvaluatorProperties two = new EvaluatorProperties();
+            two.setSelfConsistencySamples(2);
+
+            ArchitectureEvaluationEvent published = service(samplingModel(
+                    sampled("sound", "one"),
+                    sampled("at risk", "two"),
+                    sampled("strong", "three")), two).evaluate(badRun());
+
+            ArchitectureEvaluationEvent.NarrativeSpread spread = published.narrativeSpread();
+            assertSoftly(softly -> {
+                softly.assertThat(spread.sampleCount()).isEqualTo(2);
+                softly.assertThat(spread.distinctVerdicts())
+                        .as("the third sample was never taken")
+                        .containsExactly("sound", "at risk");
+                softly.assertThat(spread.keptVerdict())
+                        .as("a tie is reported as the worse band, not the friendlier one")
+                        .isEqualTo("at risk");
+            });
+        }
+
+        @Test
+        @DisplayName("no model means no sampling and no spread, exactly as before")
+        void noModelCollapsesToOne() {
+            ArchitectureEvaluationEvent published =
+                    service(new ModelConfiguration.NoModelNarrativeModel()).evaluate(badRun());
+
+            assertSoftly(softly -> {
+                softly.assertThat(published.degraded()).isTrue();
+                softly.assertThat(published.narrativeSpread()).isNull();
+            });
+        }
+    }
+
+    /**
+     * A model that answers differently each time it is asked, then repeats the last answer --
+     * a judge whose verdict moves between draws, which is exactly what self-consistency is for.
+     */
+    private static NarrativeModel samplingModel(NarrativeModel.Narrative... samples) {
+        AtomicInteger calls = new AtomicInteger();
+        return new NarrativeModel() {
+            @Override
+            public Narrative narrate(SimulationSummaryEvent summary, ArchitectureAnalysis analysis,
+                                     List<ArchitectureEvaluationEvent.KnowledgeReference> refs) {
+                return samples[Math.min(calls.getAndIncrement(), samples.length - 1)];
+            }
+
+            @Override
+            public String modelName() {
+                return "sampled";
+            }
+
+            @Override
+            public boolean available() {
+                return true;
+            }
+        };
+    }
+
+    private static NarrativeModel.Narrative sampled(String suggestedVerdict, String summary) {
+        return new NarrativeModel.Narrative(summary, "", suggestedVerdict, List.of(), null,
+                1, 10, 10, "sampled");
     }
 
     @Nested

@@ -160,6 +160,20 @@ export interface LatencyWindow {
 }
 export interface Bottleneck { nodeId: string; metric: string; observedValue: number; unit: string; thresholdValue: number; explanation: string }
 export interface Finding { nodeId: string; severity: string; category: string; title: string; detail: string; evidence: JsonValue; recommendation: string; relatedNodeIds: string[] }
+/**
+ * How far the model's own verdict moved between repeated samples.
+ *
+ * Only present when the samples disagreed: the majority band is kept, and the distinct
+ * values and their best/worst ends are recorded instead of being averaged into one
+ * authoritative number. `minVerdict`/`maxVerdict` are the best and worst bands seen.
+ */
+export interface NarrativeSpread {
+  sampleCount: number;
+  keptVerdict: string | null;
+  distinctVerdicts: string[];
+  minVerdict: string | null;
+  maxVerdict: string | null;
+}
 export interface Evaluation {
   id: string;
   overallScore: number;
@@ -168,6 +182,8 @@ export interface Evaluation {
   degraded: boolean;
   degradedReason: string | null;
   model: string | null;
+  /** Absent or null means the model's verdict was stable (or no model ran). */
+  narrativeSpread?: NarrativeSpread | null;
   latencyMs: number | null;
   worstFinding: JsonValue;
   strengths: string[];

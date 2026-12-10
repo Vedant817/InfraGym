@@ -42,6 +42,7 @@ public class SpringAiNarrativeModel implements NarrativeModel {
     record ModelVerdict(
             String summary,
             String verdictRationale,
+            String suggestedVerdict,
             List<ModelFinding> additionalFindings,
             String questionForUser) {
 
@@ -115,7 +116,7 @@ public class SpringAiNarrativeModel implements NarrativeModel {
             if (verdict == null) {
                 // Not an exception: a model that returned prose instead of the requested
                 // shape is a normal occurrence, not an outage. The arithmetic still stands.
-                return new Narrative(truncate(text, 2_000), "", List.of(), null,
+                return new Narrative(truncate(text, 2_000), "", null, List.of(), null,
                         elapsedMillis(startedAt), promptTokens(response), completionTokens(response),
                         modelName());
             }
@@ -123,6 +124,7 @@ public class SpringAiNarrativeModel implements NarrativeModel {
             return new Narrative(
                     verdict.summary(),
                     verdict.verdictRationale(),
+                    verdict.suggestedVerdict(),
                     toFindings(verdict.additionalFindings()),
                     verdict.questionForUser(),
                     elapsedMillis(startedAt),

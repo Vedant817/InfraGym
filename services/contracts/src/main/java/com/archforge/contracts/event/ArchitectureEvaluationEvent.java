@@ -28,6 +28,10 @@ import java.util.Map;
  * score that changes between two runs of the same design can be attributed to a prompt or
  * parameter change instead of to luck. Both are nullable because messages published
  * before they existed carry neither, and a consumer must still accept those.
+ *
+ * <p>{@code narrativeSpread} is the model's own disagreement with itself, recorded rather
+ * than averaged away. Null whenever the model's verdict was stable (or no model ran), so its
+ * presence alone is what the run page reads as "unstable".
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record ArchitectureEvaluationEvent(
@@ -53,7 +57,8 @@ public record ArchitectureEvaluationEvent(
         String degradedReason,
         Instant evaluatedAt,
         String promptVersion,
-        Map<String, Object> modelParameters) {
+        Map<String, Object> modelParameters,
+        NarrativeSpread narrativeSpread) {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public enum Severity {
@@ -102,6 +107,38 @@ public record ArchitectureEvaluationEvent(
             String title,
             double similarity,
             String snippet) {
+    }
+
+    /**
+     * How far the model's own verdict moved between repeated samples.
+     *
+     * <p>The deterministic score cannot vary -- it is arithmetic over the same measurements --
+     * but the narrative is a model output, and the same design can draw "needs work" once and
+     * "at risk" the next time. Recording the spread turns that from an invisible inconsistency
+     * into a fact beside the verdict: the majority is kept, and the disagreement is published
+     * instead of being rounded into one authoritative number.
+     *
+     * <p>Only present when the samples disagreed. Agreement needs no spread, and an absent
+     * value is what a reader (and the run page) treats as stable.
+     *
+     * @param sampleCount how many samples produced a verdict; a sample that returned none did
+     *                    not vote and is not counted here
+     * @param keptVerdict the majority value, whose narrative was kept
+     * @param distinctVerdicts every value seen, once, ordered best to worst
+     * @param minVerdict    the best band any sample gave
+     * @param maxVerdict    the worst band any sample gave
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record NarrativeSpread(
+            int sampleCount,
+            String keptVerdict,
+            List<String> distinctVerdicts,
+            String minVerdict,
+            String maxVerdict) {
+
+        public NarrativeSpread {
+            distinctVerdicts = distinctVerdicts == null ? List.of() : List.copyOf(distinctVerdicts);
+        }
     }
 
     public ArchitectureEvaluationEvent {
