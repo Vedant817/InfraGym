@@ -292,6 +292,14 @@ public class EvaluationRepository {
      * samples were taken and agreed, which is a claim the stored bytes do not support -- and
      * the run page shows the unstable badge on presence, so a fabricated empty one would be a
      * false alarm rather than a harmless default.
+     *
+     * <p>The JSON is the {@link com.archforge.contracts.event.ArchitectureEvaluationEvent.NarrativeSpread}
+     * record's own component names, so there is no separate field mapping to keep in step. A
+     * spread written before {@code attemptedSamples}/{@code failedSamples} existed has neither
+     * key: Jackson leaves the missing primitives at zero and the record's canonical constructor
+     * restates them as a complete batch ({@code attempted = sampleCount}, {@code failed = 0}).
+     * An old row therefore reads as "every sample voted", never as a partial batch it never
+     * was and never as null.
      */
     private com.archforge.contracts.event.ArchitectureEvaluationEvent.NarrativeSpread
             readSpread(String json) {

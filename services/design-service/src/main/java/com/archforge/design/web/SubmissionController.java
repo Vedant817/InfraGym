@@ -312,7 +312,7 @@ public class SubmissionController {
             ArchitectureEvaluationEvent.NarrativeSpread spread) {
         return spread == null ? null : new Dtos.NarrativeSpreadView(spread.sampleCount(),
                 spread.keptVerdict(), spread.distinctVerdicts(), spread.minVerdict(),
-                spread.maxVerdict());
+                spread.maxVerdict(), spread.attemptedSamples(), spread.failedSamples());
     }
 
     /**

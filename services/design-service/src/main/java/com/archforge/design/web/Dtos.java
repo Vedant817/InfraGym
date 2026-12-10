@@ -174,13 +174,24 @@ public final class Dtos {
      * <p>Absent when the narrative was stable or no model ran. Its presence is the whole
      * signal the run page needs for an "unstable" badge, so it is a nullable field rather
      * than a flag plus optional detail that a caller could set inconsistently.
+     *
+     * <p>{@code sampleCount} counts only the samples that voted, so on its own it cannot
+     * distinguish "three of three agreed" from "three of five agreed and two never
+     * answered". {@code attemptedSamples} and {@code failedSamples} are what make that
+     * second fact readable: a non-zero failure count means the batch was partial even
+     * when every survivor agrees. A spread stored before the counts existed is reported
+     * as a complete batch ({@code attemptedSamples == sampleCount}, {@code failedSamples
+     * == 0}) rather than as unknown, because every sample that voted must have been
+     * attempted -- the alternative would show old stable runs as if they had lost samples.
      */
     public record NarrativeSpreadView(
             int sampleCount,
             String keptVerdict,
             List<String> distinctVerdicts,
             String minVerdict,
-            String maxVerdict) {
+            String maxVerdict,
+            int attemptedSamples,
+            int failedSamples) {
     }
 
     /** The component limiting the run, with the measurement that proves it. */

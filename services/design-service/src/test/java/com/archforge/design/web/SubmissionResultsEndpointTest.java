@@ -1,5 +1,6 @@
 package com.archforge.design.web;
 
+import com.archforge.contracts.event.ArchitectureEvaluationEvent;
 import com.archforge.contracts.lifecycle.SubmissionStatus;
 import com.archforge.design.domain.Evaluation;
 import com.archforge.design.domain.NodeMetric;
@@ -258,6 +259,28 @@ class SubmissionResultsEndpointTest {
         mvc.perform(get("/api/v1/submissions/{id}/measurements", submissionId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.simulation.warnings.length()").value(0));
+    }
+
+    @Test
+    void aPartialSampleBatchIsVisibleInTheEvaluationView() throws Exception {
+        // The spread is what tells a reader a sample failed: without the counts, a unanimous
+        // three-sample run and a three-of-four run where one call errored look identical.
+        UUID simulationId = UUID.randomUUID();
+        var submission = submissionWith(SubmissionStatus.COMPLETED, simulationId);
+        owned(submission);
+        var spread = new ArchitectureEvaluationEvent.NarrativeSpread(3, "needs work",
+                List.of("needs work", "at risk"), "needs work", "at risk", 4, 1);
+        var evaluation = new Evaluation(UUID.randomUUID(), submissionId, simulationId, 82, "sound",
+                "Measured result", List.of(), List.of(), List.of(), List.of(), List.of(),
+                List.of(), List.of(), "gpt-test", "1", Map.of(), spread, 12, 0, 0, false,
+                null, Instant.now());
+        when(evaluations.findLatestForSubmission(submissionId)).thenReturn(Optional.of(evaluation));
+
+        mvc.perform(get("/api/v1/submissions/{id}/evaluation", submissionId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.narrativeSpread.sampleCount").value(3))
+                .andExpect(jsonPath("$.narrativeSpread.attemptedSamples").value(4))
+                .andExpect(jsonPath("$.narrativeSpread.failedSamples").value(1));
     }
 
     @Test

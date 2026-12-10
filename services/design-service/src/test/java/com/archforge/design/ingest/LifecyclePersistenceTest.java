@@ -63,6 +63,7 @@ class LifecyclePersistenceTest {
     @Autowired SimulationRepository simulations;
     @Autowired EvaluationRepository evaluations;
     @Autowired NodeMetricRepository metrics;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Autowired ObjectMapper mapper;
     private SubmissionEntity submission;
 
@@ -209,8 +210,10 @@ class LifecyclePersistenceTest {
                 .as("the model's disagreement survives beside the score it did not change")
                 .isNotNull()
                 .extracting(ArchitectureEvaluationEvent.NarrativeSpread::keptVerdict,
-                        ArchitectureEvaluationEvent.NarrativeSpread::maxVerdict)
-                .containsExactly("needs work", "at risk");
+                        ArchitectureEvaluationEvent.NarrativeSpread::maxVerdict,
+                        ArchitectureEvaluationEvent.NarrativeSpread::attemptedSamples,
+                        ArchitectureEvaluationEvent.NarrativeSpread::failedSamples)
+                .containsExactly("needs work", "at risk", 4, 1);
 
         // Redelivery replaces the row rather than accumulating: the second message's
         // provenance is the one that describes the stored score.
@@ -223,6 +226,36 @@ class LifecyclePersistenceTest {
         assertThat(redelivered.modelParameters())
                 .containsEntry("temperature", 0.2)
                 .containsEntry("maxTokens", 1024);
+        assertThat(redelivered.narrativeSpread())
+                .as("the upsert replaces the spread whole, counts included")
+                .extracting(ArchitectureEvaluationEvent.NarrativeSpread::attemptedSamples,
+                        ArchitectureEvaluationEvent.NarrativeSpread::failedSamples)
+                .containsExactly(4, 1);
+    }
+
+    @Test
+    void aSpreadStoredBeforeTheCountsExistedReadsAsACompleteBatch() throws Exception {
+        String simulationId = UUID.randomUUID().toString();
+        UUID evaluationId = UUID.randomUUID();
+        evaluation.onResult(mapper.writeValueAsString(evaluationEvent(evaluationId, simulationId,
+                "1", Map.of(), Instant.now())));
+        // Exactly what an older deployment wrote: five fields, no attempted/failed counts.
+        // Missing primitives deserialise as zero, which must not be mistaken for a batch
+        // where no sample was launched.
+        jdbc.update("UPDATE evaluations SET narrative_spread = ?::jsonb WHERE id = ?",
+                """
+                {"sampleCount":3,"keptVerdict":"needs work",
+                 "distinctVerdicts":["needs work","at risk"],
+                 "minVerdict":"needs work","maxVerdict":"at risk"}""",
+                evaluationId);
+        var stored = evaluations.findById(evaluationId).orElseThrow();
+        assertThat(stored.narrativeSpread())
+                .as("an old spread is a complete batch: every sample that voted was attempted")
+                .isNotNull()
+                .extracting(ArchitectureEvaluationEvent.NarrativeSpread::sampleCount,
+                        ArchitectureEvaluationEvent.NarrativeSpread::attemptedSamples,
+                        ArchitectureEvaluationEvent.NarrativeSpread::failedSamples)
+                .containsExactly(3, 3, 0);
     }
 
     private ArchitectureEvaluationEvent evaluationEvent(UUID evaluationId, String simulationId,
@@ -235,7 +268,7 @@ class LifecyclePersistenceTest {
                 List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), "gpt-test",
                 12, 0, 0, false, null, evaluatedAt, promptVersion, parameters,
                 new ArchitectureEvaluationEvent.NarrativeSpread(3, "needs work",
-                        List.of("needs work", "at risk"), "needs work", "at risk"));
+                        List.of("needs work", "at risk"), "needs work", "at risk", 4, 1));
     }
 
     @Test
