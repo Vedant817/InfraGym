@@ -190,4 +190,22 @@ class AuthServiceTest {
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("not configured");
     }
+
+    @Test
+    void aProfileUpdateValidatesAndStores() {
+        UserEntity user = UserEntity.create("solver", null, encoder.encode("right-password"), "USER");
+        when(users.findByUsernameKey("solver")).thenReturn(Optional.of(user));
+
+        auth.updateProfile("solver", new AuthDtos.UpdateProfileRequest("I design systems",
+                java.util.List.of(new AuthDtos.LinkView("site", "https://example.com"))));
+
+        assertThat(user.getBio()).isEqualTo("I design systems");
+        assertThat(user.getLinks()).contains("https://example.com");
+        assertThatThrownBy(() -> auth.updateProfile("solver",
+                new AuthDtos.UpdateProfileRequest("x".repeat(5001), java.util.List.of())))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> auth.updateProfile("solver", new AuthDtos.UpdateProfileRequest(
+                null, java.util.List.of(new AuthDtos.LinkView("bad", "javascript:alert(1)")))))
+                .isInstanceOf(ResponseStatusException.class);
+    }
 }

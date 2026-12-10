@@ -6,6 +6,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -43,6 +44,12 @@ public class AuthController {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(auth.login(request));
+    }
+
+    @PutMapping("/me")
+    public AuthDtos.UserView updateProfile(Authentication authentication,
+                                           @RequestBody AuthDtos.UpdateProfileRequest request) {
+        return auth.updateProfile(authentication.getName(), request);
     }
 
     @GetMapping("/me")

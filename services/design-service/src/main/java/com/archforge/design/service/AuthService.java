@@ -58,6 +58,9 @@ public class AuthService {
             new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder()
                     .encode(java.util.UUID.randomUUID().toString());
 
+    /** For the links column; no constructor wiring for one small use. */
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
     private final UserRepository users;
     private final PasswordEncoder passwordEncoder;
     private final LoginThrottle throttle;
@@ -163,6 +166,46 @@ public class AuthService {
                 user.getDisplayName(), now, expiresAt), secret);
         return new AuthDtos.SessionResponse(token, "Bearer", expiresAt,
                 new AuthDtos.UserView(user.getUsername(), user.getDisplayName(), user.getRole()));
+    }
+
+    /**
+     * Replaces the caller's bio and links.
+     *
+     * Both fields are user data rendered on a page, so both are bounded, and a link
+     * must be http(s): a scheme like javascript: stored here would be a script
+     * injection the day someone renders it as an anchor.
+     */
+    @Transactional
+    public AuthDtos.UserView updateProfile(String username, AuthDtos.UpdateProfileRequest request) {
+        UserEntity user = users.findByUsernameKey(UserEntity.key(username))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No such account"));
+        String bio = request == null || request.bio() == null ? null : request.bio().trim();
+        if (bio != null && bio.length() > 5000) {
+            throw badRequest("A bio is at most 5000 characters");
+        }
+        java.util.List<AuthDtos.LinkView> links = request == null || request.links() == null
+                ? java.util.List.of() : request.links();
+        if (links.size() > 10) {
+            throw badRequest("At most 10 links");
+        }
+        for (AuthDtos.LinkView link : links) {
+            if (link == null || link.url() == null || link.url().length() > 2000
+                    || !(link.url().startsWith("https://") || link.url().startsWith("http://"))) {
+                throw badRequest("Each link needs an http(s) URL of at most 2000 characters");
+            }
+            if (link.label() != null && link.label().length() > 50) {
+                throw badRequest("A link label is at most 50 characters");
+            }
+        }
+        String json;
+        try {
+            json = JSON.writeValueAsString(links);
+        } catch (Exception e) {
+            throw badRequest("Links could not be stored");
+        }
+        user.updateProfile(bio, json);
+        users.save(user);
+        return new AuthDtos.UserView(user.getUsername(), user.getDisplayName(), user.getRole());
     }
 
     /** Reads a caller's own account from their authenticated name. */

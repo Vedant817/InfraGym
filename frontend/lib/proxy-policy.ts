@@ -28,7 +28,7 @@ export function allowedRoute(parts: string[], method: string): boolean {
   if (resource === "auth") {
     if (parts.length !== 2) return false;
     if (resourceId === "login" || resourceId === "register") return method === "POST";
-    return resourceId === "me" && method === "GET";
+    return resourceId === "me" && (method === "GET" || method === "PUT");
   }
   if (resource !== "submissions" || method !== "GET") return false;
   if (parts.length === 1) return true;

@@ -22,4 +22,12 @@ public final class AuthDtos {
     public record SessionResponse(String token, String tokenType, Instant expiresAt,
                                   UserView user) {
     }
+
+    /** One editable profile link. */
+    public record LinkView(String label, String url) {
+    }
+
+    /** A profile update: both fields replace what is stored. */
+    public record UpdateProfileRequest(String bio, java.util.List<LinkView> links) {
+    }
 }
