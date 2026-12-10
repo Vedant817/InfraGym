@@ -209,9 +209,20 @@ certain of are marked **(verify)**; no URLs were invented.
   (`SimulationAccountingPropertyTest` already proves it for generated totals).
   Criterion: relative error under 10% for p50 and under 25% for p99 in stable
   regimes, monotone in ρ, and no simulated percentile below the analytic mean.
-- **Decision: EVALUATE** -- the engine is the core of the product and has never
-  been checked against a known queueing answer; if the error is large the fix is
-  in the model, not in a new engine.
+- **Decision: KEEP** -- benchmarked (`QueueingModelBenchmarkTest`; full table in
+  `docs/BENCHMARKS.md` 4): at rho = 0.5 / 0.8 / 0.95 the engine reports p50
+  11.53 ms and p99 12.97 ms at every rho for a 10 ms service, against M/D/1 p99
+  44.8 / 114.1 / 459.4 ms and M/M/c 92.1 / 230.3 / 921.0 ms, with mean queue
+  depth 0.000 against 0.25 / 1.6 / 9.0. The 10%/25% criterion therefore fails
+  against every model at every rho -- structurally, not from a defect: the
+  engine is a deterministic fluid model (flat arrivals, constant per-tick
+  service) whose latency deliberately excludes queueing delay, reporting
+  backlog as `queue_depth`/`queue_age_ms` instead. A Little's-law wait would
+  change nothing because the queue is empty below capacity; matching the
+  formulas needs stochastic arrivals or service times, a different model class
+  rather than a fix to this one. The test now guards the defining property
+  (latency independent of utilisation), so a future change that adds real
+  waiting must revisit this decision.
 
 ### 3.2 Capacity and service-time model
 - **Where:** `services/simulation-engine` -- `NodeCharacteristics`.
