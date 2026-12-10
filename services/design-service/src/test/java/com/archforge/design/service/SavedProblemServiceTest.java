@@ -109,4 +109,30 @@ class SavedProblemServiceTest {
         verify(saved).findByUserIdOrderBySavedAtDesc(eq("solver"), any());
         verify(saved, never()).findByUserIdOrderBySavedAtDesc(eq("someone-else"), any());
     }
+
+    @Test
+    void communityTagsAreValidatedAndDeduped() {
+        ProblemEntity problem = published();
+        when(problems.findByIdForUpdate(problem.getId())).thenReturn(Optional.of(problem));
+        when(problems.save(any(ProblemEntity.class))).thenAnswer(call -> call.getArgument(0));
+
+        assertThat(service.addTag(problem.getId(), " Load  Balancing ")).containsExactly("Load Balancing");
+        // Same tag, different casing and spacing: no duplicate.
+        assertThat(service.addTag(problem.getId(), "load balancing")).containsExactly("Load Balancing");
+        assertThatThrownBy(() -> service.addTag(problem.getId(), "bad<script>"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> service.addTag(problem.getId(), " "))
+                .isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
+    void anUnpublishedProblemCannotBeTagged() {
+        ProblemEntity draft = ProblemEntity.proposal("draft", "Draft", null, "s",
+                ProblemDifficulty.EASY, "[]", "normal", null, "[]", 70, 0, "author", "Author");
+        when(problems.findByIdForUpdate(draft.getId())).thenReturn(Optional.of(draft));
+
+        assertThatThrownBy(() -> service.addTag(draft.getId(), "queueing"))
+                .isInstanceOf(ResponseStatusException.class);
+        verify(problems, never()).save(any(ProblemEntity.class));
+    }
 }
