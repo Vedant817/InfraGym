@@ -25,7 +25,7 @@ function of measured inputs cannot vary between runs.
 | # | Practice | Why it removes variance | Where it lands |
 | --- | --- | --- | --- |
 | 1 | Pin the model, prompt version and parameters in the stored evaluation | An unexplained 50-vs-60 is usually a different prompt or model, not luck | `evaluations.model` already exists; add `prompt_version` |
-| 2 | Structured output: one score per rubric criterion, each with its evidence | Decomposed judgements agree far more than one holistic number | evaluator prompt + typed JSON reply -- currently one `suggestedVerdict`, not per-criterion scores |
+| 2 | Structured output: one score per rubric criterion, each with its evidence | Decomposed judgements agree far more than one holistic number | evaluator prompt + typed JSON reply + `NarrativeSpread.criteria` -- one band per deterministic criterion, majority across samples |
 | 3 | Temperature 0 and a fixed seed where the provider supports it | Removes the sampling difference between identical runs | evaluator configuration -- temperature only, no seed |
 | 4 | Self-consistency for anything the model decides: sample k=3, require agreement, report the spread | Disagreement becomes visible instead of averaged away | evaluator service |
 | 5 | Golden set: reference designs with expected scores and tolerances, run as a regression gate | Catches drift when a prompt or model changes | `DeterministicEvaluatorGoldenSetTest`, fixtures built inline with `Summaries` |
@@ -42,8 +42,8 @@ function of measured inputs cannot vary between runs.
   evaluation. The prompt version is a manually bumped string, not a hash of the
   prompt; the model is stored as `"configured model"` when none is named; there is
   no seed and no model snapshot pin.
-- **P3** partial: typed structured output (one suggested band, not one score per
-  criterion) and self-consistency with a recorded spread.
+- **P3** partial: per-criterion typed output and self-consistency with a recorded
+  spread are implemented; temperature is still 0.2 by default and no seed is sent.
 - **P4** partial: agreement metrics exist as an unwired CLI and there are no human
   labels; the unstable flag is the UI reading the spread's presence.
 
@@ -134,11 +134,20 @@ the practice is finished.
   a hash of the prompt; there is no seed and no model snapshot; and
   `SpringAiNarrativeModel.modelName()` records the literal `"configured model"`
   when no model name is configured, so the stored model is not always a real id.
-- **#2 structured output: partial.** The reply is constrained to typed JSON
-  (`ModelVerdict`: summary, rationale, one `suggestedVerdict`, additional
-  findings, question), which removes the old free-text parsing. But it is one
-  holistic band, not one score per rubric criterion with evidence -- that part is
-  not implemented.
+- **#2 structured output: done in the evaluator, partial on presentation.** The
+  reply is typed JSON and now carries one band per rubric criterion, not one
+  holistic band. The rubric is `ArchitectureAnalysis.Criterion` -- the eight
+  dimensions the deterministic evaluator scores (latency, errors, capacity,
+  backlog, queueing, resilience, structure, observability) -- so the model and the
+  arithmetic name the same things. Each entry has a `reason`, and validation is
+  part of the type: an unknown key is dropped, an unknown band is an abstention
+  for that criterion only, and a malformed reply votes on nothing. The k samples
+  are aggregated per criterion (majority, ties to the worse band) and the overall
+  suggested band is the worst of those majorities; `NarrativeSpread.criteria`
+  records each criterion's majority, distinct bands and voted/failed counts. The
+  gaps: these are bands, not numeric per-criterion scores (the one number stays
+  the arithmetic's), the reasons are not persisted, and the design-service's
+  `NarrativeSpreadView` does not expose the new `criteria` field yet.
 - **#3 temperature 0 and a seed: not implemented.** The default temperature is
   0.2 (`EvaluatorProperties.Model.temperature`) and no seed is sent; the call
   sets temperature and max tokens only. Low temperature reduces sampling

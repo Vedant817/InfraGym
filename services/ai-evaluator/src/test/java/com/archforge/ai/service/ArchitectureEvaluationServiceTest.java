@@ -17,7 +17,9 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -645,6 +647,245 @@ class ArchitectureEvaluationServiceTest {
                 softly.assertThat(published.degraded()).isTrue();
                 softly.assertThat(published.narrativeSpread()).isNull();
             });
+        }
+    }
+
+    @Nested
+    @DisplayName("per-criterion structured scoring")
+    class PerCriterion {
+
+        @Test
+        @DisplayName("a full batch that agrees on every criterion records no spread")
+        void agreementOnEveryCriterionIsNotFlagged() {
+            SimulationSummaryEvent summary = badRun();
+            ArchitectureAnalysis expected = evaluator.analyse(summary);
+
+            String agreed = fullReply("agreed narrative");
+
+            ArchitectureEvaluationEvent published =
+                    service(jsonModel(agreed, agreed, agreed)).evaluate(summary);
+
+            assertSoftly(softly -> {
+                softly.assertThat(published.narrativeSpread())
+                        .as("unanimity on every criterion is the only no-spread case")
+                        .isNull();
+                softly.assertThat(published.summary()).contains("agreed narrative");
+                softly.assertThat(published.overallScore())
+                        .as("the arithmetic is not sampled")
+                        .isEqualTo(expected.overallScore());
+                softly.assertThat(published.verdict()).isEqualTo(expected.verdict());
+            });
+        }
+
+        @Test
+        @DisplayName("a criterion that disagrees keeps its majority and is recorded")
+        void oneCriterionDisagrees() {
+            SimulationSummaryEvent summary = badRun();
+            ArchitectureAnalysis expected = evaluator.analyse(summary);
+
+            ArchitectureEvaluationEvent published = service(jsonModel(
+                    fullReply("one", "capacity", "needs work"),
+                    fullReply("two", "capacity", "needs work"),
+                    fullReply("three", "capacity", "sound"))).evaluate(summary);
+
+            ArchitectureEvaluationEvent.NarrativeSpread spread = published.narrativeSpread();
+            assertSoftly(softly -> {
+                softly.assertThat(spread).isNotNull();
+                softly.assertThat(spread.keptVerdict())
+                        .as("the worst per-criterion majority, here capacity's")
+                        .isEqualTo("needs work");
+                softly.assertThat(spread.maxVerdict()).isEqualTo("needs work");
+                ArchitectureEvaluationEvent.CriterionSpread capacity = criterion(spread, "capacity");
+                softly.assertThat(capacity.keptBand()).isEqualTo("needs work");
+                softly.assertThat(capacity.distinctBands())
+                        .as("both bands, best to worst")
+                        .containsExactly("sound", "needs work");
+                softly.assertThat(capacity.sampleCount()).isEqualTo(3);
+                softly.assertThat(capacity.failedSamples()).isZero();
+                softly.assertThat(criterion(spread, "latency").distinctBands())
+                        .as("a criterion nobody disagreed on stays single-valued")
+                        .containsExactly("sound");
+                softly.assertThat(published.overallScore())
+                        .as("no model output reaches the score")
+                        .isEqualTo(expected.overallScore());
+                softly.assertThat(published.verdict()).isEqualTo(expected.verdict());
+            });
+        }
+
+        @Test
+        @DisplayName("an unknown band abstains for that criterion only")
+        void unknownBandAbstainsForOneCriterion() {
+            String first = fullReply("one", "latency", "excellent");
+            String agreed = fullReply("two");
+
+            ArchitectureEvaluationEvent published =
+                    service(jsonModel(first, agreed, agreed)).evaluate(badRun());
+
+            ArchitectureEvaluationEvent.NarrativeSpread spread = published.narrativeSpread();
+            assertSoftly(softly -> {
+                softly.assertThat(spread).isNotNull();
+                ArchitectureEvaluationEvent.CriterionSpread latency = criterion(spread, "latency");
+                softly.assertThat(latency.keptBand())
+                        .as("two real votes beat one abstention")
+                        .isEqualTo("sound");
+                softly.assertThat(latency.sampleCount()).isEqualTo(2);
+                softly.assertThat(latency.failedSamples())
+                        .as("the invented band is a non-answer, not a vote at the bottom")
+                        .isEqualTo(1);
+                softly.assertThat(latency.distinctBands()).containsExactly("sound");
+                softly.assertThat(criterion(spread, "errors").failedSamples())
+                        .as("the same sample still votes on its other criteria")
+                        .isZero();
+            });
+        }
+
+        @Test
+        @DisplayName("a malformed reply does not vote, and the batch is not reported as stable")
+        void malformedReplyDoesNotVote() {
+            String agreed = fullReply("agreed");
+
+            ArchitectureEvaluationEvent published = service(jsonModel(
+                    agreed, agreed, "{ this is not the requested JSON")).evaluate(badRun());
+
+            ArchitectureEvaluationEvent.NarrativeSpread spread = published.narrativeSpread();
+            assertSoftly(softly -> {
+                softly.assertThat(spread)
+                        .as("two agreeing answers out of three attempts is not stability")
+                        .isNotNull();
+                softly.assertThat(spread.sampleCount()).isEqualTo(2);
+                softly.assertThat(spread.attemptedSamples()).isEqualTo(3);
+                softly.assertThat(spread.failedSamples()).isEqualTo(1);
+                for (ArchitectureEvaluationEvent.CriterionSpread criterion : spread.criteria()) {
+                    softly.assertThat(criterion.sampleCount())
+                            .as("every criterion lost the malformed sample: %s",
+                                    criterion.criterion())
+                            .isEqualTo(2);
+                    softly.assertThat(criterion.failedSamples()).isEqualTo(1);
+                }
+            });
+        }
+
+        @Test
+        @DisplayName("an unknown criterion key is ignored, not added to the spread")
+        void unknownCriterionKeyIsIgnored() {
+            String agreed = fullReply("agreed");
+            String extra = fullReply("extra", "throughput", "not viable");
+
+            ArchitectureEvaluationEvent published =
+                    service(jsonModel(agreed, agreed, extra)).evaluate(badRun());
+
+            assertThat(published.narrativeSpread())
+                    .as("an invented criterion has no rubric slot to be recorded in")
+                    .isNull();
+        }
+
+        @Test
+        @DisplayName("the overall band is the worst majority, not the majority of worst bands")
+        void overallIsTheWorstMajority() {
+            // Each sample hedges a different criterion, so every criterion's majority is
+            // "sound" while two of the three samples' own worst band is "at risk". A majority
+            // of the samples' worst bands would report "at risk"; the worst majority does not.
+            ArchitectureEvaluationEvent published = service(jsonModel(
+                    fullReply("one", "latency", "at risk"),
+                    fullReply("two", "errors", "at risk"),
+                    fullReply("three"))).evaluate(badRun());
+
+            ArchitectureEvaluationEvent.NarrativeSpread spread = published.narrativeSpread();
+            assertSoftly(softly -> {
+                softly.assertThat(spread).isNotNull();
+                softly.assertThat(spread.keptVerdict())
+                        .as("every criterion's majority is sound")
+                        .isEqualTo("sound");
+                softly.assertThat(spread.maxVerdict())
+                        .as("the minority bands are still recorded")
+                        .isEqualTo("at risk");
+                softly.assertThat(criterion(spread, "latency").keptBand()).isEqualTo("sound");
+                softly.assertThat(criterion(spread, "errors").keptBand()).isEqualTo("sound");
+            });
+        }
+
+        /**
+         * A model whose replies are the JSON strings given, parsed by the production parser.
+         *
+         * <p>Hand-built {@code Narrative}s would test the aggregation against its own
+         * assumptions; going through {@link SpringAiNarrativeModel#parse} means a reply shape
+         * drifting away from the prompt fails here instead of in production. A malformed
+         * reply becomes a sample that answered without a vote, exactly as the real model
+         * does, rather than an exception the service never sees.
+         */
+        private NarrativeModel jsonModel(String... replies) {
+            SpringAiNarrativeModel parser =
+                    new SpringAiNarrativeModel(null, new EvaluatorProperties(), new ObjectMapper());
+            AtomicInteger calls = new AtomicInteger();
+            return new NarrativeModel() {
+                @Override
+                public Narrative narrate(SimulationSummaryEvent summary,
+                                         ArchitectureAnalysis analysis,
+                                         List<ArchitectureEvaluationEvent.KnowledgeReference> refs) {
+                    String reply = replies[Math.min(calls.getAndIncrement(), replies.length - 1)];
+                    SpringAiNarrativeModel.ModelVerdict verdict = parser.parse(reply);
+                    if (verdict == null) {
+                        return new Narrative("unparseable reply", "", null, List.of(), null,
+                                1, 10, 10, "json");
+                    }
+                    return new Narrative(verdict.summary(), verdict.verdictRationale(), null,
+                            SpringAiNarrativeModel.toFindings(verdict.additionalFindings()),
+                            verdict.questionForUser(),
+                            SpringAiNarrativeModel.toCriterionBands(verdict.criteria()),
+                            1, 10, 10, "json");
+                }
+
+                @Override
+                public String modelName() {
+                    return "json";
+                }
+
+                @Override
+                public boolean available() {
+                    return true;
+                }
+            };
+        }
+
+        /** A complete rubric reply, every criterion "sound" unless overridden by key. */
+        private static String fullReply(String summary, String... overrides) {
+            Map<String, String> bands = new LinkedHashMap<>();
+            for (ArchitectureAnalysis.Criterion criterion : ArchitectureAnalysis.Criterion.values()) {
+                bands.put(criterion.key(), "sound");
+            }
+            for (int i = 0; i < overrides.length; i += 2) {
+                bands.put(overrides[i], overrides[i + 1]);
+            }
+            String[] pairs = new String[bands.size() * 2];
+            int index = 0;
+            for (Map.Entry<String, String> band : bands.entrySet()) {
+                pairs[index++] = band.getKey();
+                pairs[index++] = band.getValue();
+            }
+            return reply(summary, pairs);
+        }
+
+        /** The requested JSON shape, as the model would return it. */
+        private static String reply(String summary, String... keyBands) {
+            StringBuilder criteria = new StringBuilder();
+            for (int i = 0; i < keyBands.length; i += 2) {
+                if (i > 0) {
+                    criteria.append(',');
+                }
+                criteria.append(String.format(java.util.Locale.ROOT,
+                        "{\"key\":\"%s\",\"band\":\"%s\",\"reason\":\"%s evidence\"}",
+                        keyBands[i], keyBands[i + 1], keyBands[i]));
+            }
+            return String.format(java.util.Locale.ROOT,
+                    "{\"criteria\":[%s],\"summary\":\"%s\"}", criteria, summary);
+        }
+
+        private static ArchitectureEvaluationEvent.CriterionSpread criterion(
+                ArchitectureEvaluationEvent.NarrativeSpread spread, String key) {
+            return spread.criteria().stream()
+                    .filter(criterion -> key.equals(criterion.criterion()))
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError("no spread entry for " + key));
         }
     }
 

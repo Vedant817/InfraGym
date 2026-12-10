@@ -5,6 +5,7 @@ import com.archforge.ai.config.EvaluatorProperties;
 import com.archforge.ai.prompt.EvaluationPrompt;
 import com.archforge.contracts.event.ArchitectureEvaluationEvent;
 import com.archforge.contracts.event.SimulationSummaryEvent;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
@@ -38,21 +39,44 @@ import java.util.Locale;
 @Slf4j
 public class SpringAiNarrativeModel implements NarrativeModel {
 
-    /** What the model is asked to return, and what it is converted into. */
+    /**
+     * What the model is asked to return, and what it is converted into.
+     *
+     * <p>There is deliberately no holistic verdict field. Asking for one alongside the
+     * per-criterion bands invites a reply whose overall answer contradicts its own details,
+     * and the overall band is derived from the criterion majorities instead -- so the only
+     * band the model can express is one attached to a criterion.
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record ModelVerdict(
+            List<ModelCriterion> criteria,
             String summary,
             String verdictRationale,
-            String suggestedVerdict,
             List<ModelFinding> additionalFindings,
             String questionForUser) {
 
         ModelVerdict {
+            if (criteria == null) {
+                criteria = List.of();
+            }
             if (additionalFindings == null) {
                 additionalFindings = List.of();
             }
         }
     }
 
+    /**
+     * One rubric line as the model returned it, before validation.
+     *
+     * <p>Raw strings on purpose: the key and the band are checked against the rubric and the
+     * band vocabulary by {@link NarrativeModel.CriterionBand}, so an unknown key or band is
+     * classified once, in the type that is published, rather than here and again downstream.
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record ModelCriterion(String key, String band, String reason) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record ModelFinding(
             String title,
             String severity,
@@ -121,20 +145,13 @@ public class SpringAiNarrativeModel implements NarrativeModel {
                         modelName());
             }
 
-            String suggestedVerdict = NarrativeModel.normaliseVerdict(verdict.suggestedVerdict());
-            if (verdict.suggestedVerdict() != null && suggestedVerdict == null) {
-                // The model answered outside the vocabulary it was given. That is an
-                // abstention, not a vote at the worst band, so it is dropped here and the
-                // sample is recorded as one that did not vote.
-                log.debug("Model suggested '{}', which is not one of {}; treating it as no vote",
-                        verdict.suggestedVerdict(), NarrativeModel.VERDICT_BANDS);
-            }
             return new Narrative(
                     verdict.summary(),
                     verdict.verdictRationale(),
-                    suggestedVerdict,
+                    null,
                     toFindings(verdict.additionalFindings()),
                     verdict.questionForUser(),
+                    toCriterionBands(verdict.criteria()),
                     elapsedMillis(startedAt),
                     promptTokens(response),
                     completionTokens(response),
@@ -156,9 +173,12 @@ public class SpringAiNarrativeModel implements NarrativeModel {
      * parse that would be exactly the "phrasing differently means score 50" failure the
      * structured output exists to remove.
      *
+     * <p>Package-private rather than private so the reply shape can be tested -- including a
+     * malformed reply -- without standing up a provider or a chat client.
+     *
      * @return null when the reply could not be understood at all
      */
-    private ModelVerdict parse(String text) {
+    ModelVerdict parse(String text) {
         String json = stripFences(text);
         try {
             return objectMapper.readValue(json, ModelVerdict.class);
@@ -218,6 +238,34 @@ public class SpringAiNarrativeModel implements NarrativeModel {
                     finding.relatedNodeIds()));
         }
         return findings;
+    }
+
+    /**
+     * Maps the reply's rubric lines onto the validated band type.
+     *
+     * <p>Nothing is filtered here beyond the mapping: {@link NarrativeModel.CriterionBand}
+     * normalises the band and {@link NarrativeModel.Narrative} drops keys outside the rubric,
+     * so a fake model in a test and the real one are held to exactly the same rules instead
+     * of each re-implementing "ignore the unknown ones".
+     */
+    static List<NarrativeModel.CriterionBand> toCriterionBands(List<ModelCriterion> criteria) {
+        List<NarrativeModel.CriterionBand> bands = new ArrayList<>();
+        for (ModelCriterion criterion : criteria == null ? List.<ModelCriterion>of() : criteria) {
+            if (criterion == null) {
+                continue;
+            }
+            NarrativeModel.CriterionBand band = new NarrativeModel.CriterionBand(
+                    criterion.key(), criterion.band(), criterion.reason());
+            if (criterion.band() != null && band.band() == null) {
+                // Outside the five-band vocabulary: an abstention for this criterion, not a
+                // vote at the worst band. The spread records the abstention by count.
+                log.debug("Model gave band '{}' for criterion '{}', which is not one of {}; "
+                                + "treating it as an abstention",
+                        criterion.band(), criterion.key(), NarrativeModel.VERDICT_BANDS);
+            }
+            bands.add(band);
+        }
+        return bands;
     }
 
     private static ArchitectureEvaluationEvent.Severity parseSeverity(String value) {

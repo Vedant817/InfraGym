@@ -32,7 +32,9 @@ import java.util.Map;
  * <p>{@code narrativeSpread} is the model's own disagreement with itself, recorded rather
  * than averaged away. Null only when every sample that was attempted voted and they all
  * voted the same band (or no model ran); present whenever the bands differed or a sample did
- * not vote, so its presence alone is what the run page reads as "unstable".
+ * not vote, so its presence alone is what the run page reads as "unstable". Its
+ * {@code criteria} list is the same record per rubric criterion, so a disagreement names the
+ * dimension it is on instead of collapsing into one band.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record ArchitectureEvaluationEvent(
@@ -125,16 +127,23 @@ public record ArchitectureEvaluationEvent(
      * and reporting the first as "no spread" would hide the missing third behind the
      * agreement of the other two.
      *
-     * @param sampleCount      how many samples produced a verdict; a sample that returned
-     *                         none did not vote and is not counted here
-     * @param keptVerdict      the majority value, whose narrative was kept
-     * @param distinctVerdicts every value seen, once, ordered best to worst
+     * @param sampleCount      how many samples voted on at least one criterion; a sample that
+     *                         returned none did not vote and is not counted here
+     * @param keptVerdict      the overall band kept: the worst of the per-criterion majorities,
+     *                         or the majority holistic band for a batch with no rubric votes
+     * @param distinctVerdicts every band any sample gave to any criterion, once, ordered best
+     *                         to worst -- so a minority band stays visible even when the
+     *                         majority is unanimous
      * @param minVerdict       the best band any sample gave
      * @param maxVerdict       the worst band any sample gave
      * @param attemptedSamples how many samples were launched, whether or not they answered
      * @param failedSamples    how many did not vote: {@code attemptedSamples - sampleCount},
      *                         covering a call that errored, timed out or was cancelled, and
-     *                         one that answered without a band
+     *                         one that answered without a usable band
+     * @param criteria         one entry per rubric criterion, in rubric order, with its
+     *                         majority band and the disagreement around it; empty for a
+     *                         spread published before the rubric existed, or for a batch
+     *                         in the older holistic shape
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record NarrativeSpread(
@@ -144,10 +153,12 @@ public record ArchitectureEvaluationEvent(
             String minVerdict,
             String maxVerdict,
             int attemptedSamples,
-            int failedSamples) {
+            int failedSamples,
+            List<CriterionSpread> criteria) {
 
         public NarrativeSpread {
             distinctVerdicts = distinctVerdicts == null ? List.of() : List.copyOf(distinctVerdicts);
+            criteria = criteria == null ? List.of() : List.copyOf(criteria);
             // Messages published before the counts existed carry neither. Every sample that
             // voted was attempted, so the old five-field shape reads as a complete batch.
             if (attemptedSamples < sampleCount) {
@@ -158,6 +169,18 @@ public record ArchitectureEvaluationEvent(
             }
         }
 
+        /** The seven-field shape from before per-criterion bands. */
+        public NarrativeSpread(int sampleCount,
+                               String keptVerdict,
+                               List<String> distinctVerdicts,
+                               String minVerdict,
+                               String maxVerdict,
+                               int attemptedSamples,
+                               int failedSamples) {
+            this(sampleCount, keptVerdict, distinctVerdicts, minVerdict, maxVerdict,
+                    attemptedSamples, failedSamples, List.of());
+        }
+
         /** The five-field shape from before the attempted/failed counts: a complete batch. */
         public NarrativeSpread(int sampleCount,
                                String keptVerdict,
@@ -165,7 +188,44 @@ public record ArchitectureEvaluationEvent(
                                String minVerdict,
                                String maxVerdict) {
             this(sampleCount, keptVerdict, distinctVerdicts, minVerdict, maxVerdict,
-                    sampleCount, 0);
+                    sampleCount, 0, List.of());
+        }
+    }
+
+    /**
+     * One rubric criterion across all samples.
+     *
+     * <p>The holistic spread says the judge disagreed; this says where. A criterion whose
+     * samples split is the useful part of an unstable evaluation -- it names the dimension
+     * the model cannot judge consistently, which is what a prompt or threshold change would
+     * have to address, and it is the reason the overall band was derived from majorities
+     * rather than from one draw.
+     *
+     * @param criterion     the rubric key, from the deterministic evaluator's own vocabulary
+     * @param keptBand      the majority band for this criterion, ties to the worse one; null
+     *                      when no sample gave a usable band
+     * @param distinctBands every band seen for this criterion, once, ordered best to worst
+     * @param sampleCount   how many samples voted on this criterion
+     * @param failedSamples how many did not: {@code attemptedSamples - sampleCount}, so a
+     *                      criterion every sample skipped is visibly unanswered rather
+     *                      than silently agreed
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record CriterionSpread(
+            String criterion,
+            String keptBand,
+            List<String> distinctBands,
+            int sampleCount,
+            int failedSamples) {
+
+        public CriterionSpread {
+            distinctBands = distinctBands == null ? List.of() : List.copyOf(distinctBands);
+            if (sampleCount < 0) {
+                sampleCount = 0;
+            }
+            if (failedSamples < 0) {
+                failedSamples = 0;
+            }
         }
     }
 

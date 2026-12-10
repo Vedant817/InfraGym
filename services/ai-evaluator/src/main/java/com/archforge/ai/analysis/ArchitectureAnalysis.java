@@ -71,6 +71,69 @@ public record ArchitectureAnalysis(
     }
 
     /**
+     * The rubric: the dimensions the deterministic evaluator scores, shared with the model.
+     *
+     * <p>The model is asked for one band per criterion, and the keys here are the same
+     * vocabulary the arithmetic's observations fall into. That is the point of the list: a
+     * model saying "latency is at risk" and a finding about a 900 ms P99 are then about the
+     * same thing, rather than two taxonomies that happen to use similar words and can drift
+     * apart unnoticed. Each member names the deterministic checks it covers, because that
+     * text is what the model is shown as the rubric.
+     *
+     * <p>The set is closed and ordered. Ordered because an aggregated per-criterion profile
+     * has to be reproducible, and a key outside the set is ignored rather than invented into
+     * the spread -- a criterion nobody defined has no band ordering the arithmetic could
+     * compare it with.
+     */
+    public enum Criterion {
+        /** {@code p99_latency_ms}, {@code max_latency_ms}. */
+        LATENCY("latency",
+                "Tail latency against the P99 target, and components that reported no latency samples."),
+        /** {@code peak_error_rate}. */
+        ERRORS("errors",
+                "Requests rejected under load, measured by peak error rate."),
+        /** {@code peak_utilization}. */
+        CAPACITY("capacity",
+                "Saturation: components that were offered more work than they could do."),
+        /** {@code backlogged_requests}. */
+        BACKLOG("backlog",
+                "Requests still queued when the run ended: sustained throughput below offered load."),
+        /** {@code peak_queue_depth}. */
+        QUEUEING("queueing",
+                "Peak queue depth, where a consumer is slower than its producer for a sustained period."),
+        /** {@code recovered}, {@code recovery_time_ms}. */
+        RESILIENCE("resilience",
+                "What injected failures did: whether they cleared, and how long that took."),
+        /** {@code redundancy}, {@code entry_points}. */
+        STRUCTURE("structure",
+                "Single points of failure and single entry points, read from the submitted graph."),
+        /** {@code latency_samples}, {@code components_reported}. */
+        OBSERVABILITY("observability",
+                "Components with no measurements, or a run that published no telemetry at all.");
+
+        private final String key;
+        private final String description;
+
+        Criterion(String key, String description) {
+            this.key = key;
+            this.description = description;
+        }
+
+        public String key() {
+            return key;
+        }
+
+        public String description() {
+            return description;
+        }
+
+        /** Every rubric key, in rubric order. */
+        public static java.util.List<String> keys() {
+            return java.util.Arrays.stream(values()).map(Criterion::key).toList();
+        }
+    }
+
+    /**
      * Score bands.
      *
      * <p>The boundaries are not arbitrary decoration; each one marks a change in what the

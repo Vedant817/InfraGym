@@ -75,7 +75,7 @@ archforge:
     model-enabled: ${ARCHFORGE_EVALUATOR_MODEL_ENABLED:true}
     # Which prompt produced an evaluation, pinned on the published event and stored beside
     # the score. Bump it whenever the prompt changes what the model is asked for.
-    prompt-version: ${ARCHFORGE_EVALUATOR_PROMPT_VERSION:2}
+    prompt-version: ${ARCHFORGE_EVALUATOR_PROMPT_VERSION:3}
     # How many times the model is asked the same question. Its own verdict must agree across
     # the samples; disagreement keeps the majority and is recorded on the event as a spread.
     # Runs in parallel under one timeout. With no model configured nothing is sampled.

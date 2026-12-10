@@ -97,5 +97,50 @@ class ArchitectureEvaluationEventTest {
 
         assertThat(spread.attemptedSamples()).isEqualTo(3);
         assertThat(spread.failedSamples()).isZero();
+        assertThat(spread.criteria()).isEmpty();
+    }
+
+    @Test
+    void perCriterionSpreadRoundTripsThroughTheWireFormat() throws Exception {
+        ArchitectureEvaluationEvent.NarrativeSpread spread =
+                new ArchitectureEvaluationEvent.NarrativeSpread(
+                        3, "needs work", List.of("sound", "needs work"), "sound", "needs work",
+                        4, 1,
+                        List.of(new ArchitectureEvaluationEvent.CriterionSpread(
+                                "latency", "sound", List.of("sound", "needs work"), 3, 1)));
+
+        ArchitectureEvaluationEvent.NarrativeSpread read = mapper.readValue(
+                mapper.writeValueAsString(spread),
+                ArchitectureEvaluationEvent.NarrativeSpread.class);
+
+        assertThat(read).isEqualTo(spread);
+        assertThat(read.criteria()).singleElement().satisfies(criterion -> {
+            assertThat(criterion.criterion()).isEqualTo("latency");
+            assertThat(criterion.keptBand()).isEqualTo("sound");
+            assertThat(criterion.distinctBands()).containsExactly("sound", "needs work");
+            assertThat(criterion.sampleCount()).isEqualTo(3);
+            assertThat(criterion.failedSamples()).isEqualTo(1);
+        });
+    }
+
+    @Test
+    void aSpreadFromBeforeTheRubricExistedReadsAsNoCriteria() throws Exception {
+        String json = """
+                {
+                  "sampleCount": 3,
+                  "keptVerdict": "needs work",
+                  "distinctVerdicts": ["needs work", "at risk"],
+                  "minVerdict": "needs work",
+                  "maxVerdict": "at risk",
+                  "attemptedSamples": 4,
+                  "failedSamples": 1
+                }
+                """;
+
+        ArchitectureEvaluationEvent.NarrativeSpread spread =
+                mapper.readValue(json, ArchitectureEvaluationEvent.NarrativeSpread.class);
+
+        assertThat(spread.criteria()).isEmpty();
+        assertThat(spread.attemptedSamples()).isEqualTo(4);
     }
 }

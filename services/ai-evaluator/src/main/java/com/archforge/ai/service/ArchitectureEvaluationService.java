@@ -18,6 +18,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -284,62 +286,151 @@ public class ArchitectureEvaluationService {
     /**
      * Reduces the samples to one narrative, and records how far they disagreed.
      *
-     * <p>The agreement rule is exact equality of the model's own suggested band. If every
-     * sample that committed to one agrees <em>and every attempted sample voted</em>, the
-     * first of them is kept and nothing is recorded. If they differ, the value with the most
-     * votes is kept -- ties go to the worse band, because a judge that cannot decide between
-     * "sound" and "needs work" should not be reported as the friendlier one -- and a
-     * {@link ArchitectureEvaluationEvent.NarrativeSpread} carries the distinct values, the
-     * best/worst ends and how many samples were attempted versus how many did not vote. A
-     * sample that returned no band does not vote; silence is not agreement, and a spread is
-     * recorded whenever the batch was partial even if the survivors agree. When nothing voted
-     * the spread is still recorded, with a null kept verdict and an empty distribution: it is
-     * the only place the attempted and failed counts exist, and its presence is what the run
-     * page reads as unstable (docs/EVALUATION.md #7 -- the spread itself is the flag). The
-     * answered prose is kept as-is; {@code degraded} stays tied to the narrative actually
-     * being unavailable, not to the model merely declining to commit to a band.
+     * <p><b>What is aggregated.</b> Each sample answers per rubric criterion, so each
+     * criterion is voted on separately: the band with the most votes wins and a tie goes to
+     * the worse band, because a judge that cannot decide between "sound" and "needs work"
+     * should not be reported as the friendlier one. The overall suggested band is then the
+     * worst of those per-criterion majorities -- not the majority of each sample's own worst
+     * band. The two are not the same: samples that each hedge a different criterion can agree
+     * on nothing overall while every criterion still has a majority, and the per-criterion
+     * result is the one that says which.
      *
-     * <p>The arithmetic's score and verdict are not inputs here at all. This chooses prose and
-     * records a spread; it has no way to change a measurement.
+     * <p><b>What is recorded.</b> A {@link ArchitectureEvaluationEvent.NarrativeSpread} is
+     * published whenever any criterion saw more than one band or any sample failed to vote
+     * on a criterion. A full batch that agrees on every criterion records nothing: absence
+     * is what the run page reads as stable. Each criterion's entry carries its majority, the
+     * distinct bands seen and its own voted/failed counts, so "two samples skipped latency"
+     * stays distinguishable from "two samples called latency sound". A sample that returned
+     * an unknown band abstains for that criterion only; a sample whose reply was malformed
+     * abstains for all of them, which is what an unparseable answer is. When nothing voted
+     * the spread is still recorded, with a null kept verdict and an empty distribution: it
+     * is the only place the attempted and failed counts exist, and its presence is what the
+     * run page reads as unstable (docs/EVALUATION.md #7 -- the spread itself is the flag).
+     *
+     * <p>A batch with no rubric votes at all -- a model that answered in the older holistic
+     * shape -- is aggregated exactly as before, on its single suggested band, so replies
+     * that predate the rubric did not get weaker. The answered prose is kept as-is;
+     * {@code degraded} stays tied to the narrative actually being unavailable, not to the
+     * model merely declining to commit to a band.
+     *
+     * <p>The arithmetic's score and verdict are not inputs here at all. This chooses prose
+     * and records a spread; it has no way to change a measurement.
      */
     private static SampledNarrative combine(List<NarrativeModel.Narrative> samples,
                                             int attempted) {
-        Map<String, Long> votes = new LinkedHashMap<>();
-        for (NarrativeModel.Narrative sample : samples) {
-            if (sample.suggestedVerdict() != null) {
-                votes.merge(sample.suggestedVerdict(), 1L, Long::sum);
-            }
+        Map<String, Map<String, Long>> criterionVotes = new LinkedHashMap<>();
+        for (ArchitectureAnalysis.Criterion criterion : ArchitectureAnalysis.Criterion.values()) {
+            criterionVotes.put(criterion.key(), new LinkedHashMap<>());
         }
 
-        int sampleCount = votes.values().stream().mapToInt(Long::intValue).sum();
+        Map<String, Long> overallVotes = new LinkedHashMap<>();
+        int rubricAnswers = 0;
+        int rubricVoters = 0;
+        for (NarrativeModel.Narrative sample : samples) {
+            if (!sample.criterionBands().isEmpty()) {
+                rubricAnswers++;
+            }
+            boolean voted = false;
+            for (NarrativeModel.CriterionBand band : sample.criterionBands()) {
+                if (band.band() != null) {
+                    criterionVotes.get(band.key()).merge(band.band(), 1L, Long::sum);
+                    voted = true;
+                }
+            }
+            if (voted) {
+                rubricVoters++;
+            }
+            if (sample.suggestedVerdict() != null) {
+                overallVotes.merge(sample.suggestedVerdict(), 1L, Long::sum);
+            }
+        }
+        boolean rubricMode = rubricAnswers > 0;
+
+        List<ArchitectureEvaluationEvent.CriterionSpread> criterionSpreads = new ArrayList<>();
+        List<String> criterionMajorities = new ArrayList<>();
+        Set<String> seen = new TreeSet<>(ArchitectureEvaluationService::byBand);
+        for (Map.Entry<String, Map<String, Long>> entry : criterionVotes.entrySet()) {
+            Map<String, Long> votes = entry.getValue();
+            String majority = majority(votes);
+            if (majority != null) {
+                criterionMajorities.add(majority);
+            }
+            seen.addAll(votes.keySet());
+            if (rubricMode) {
+                int voted = votes.values().stream().mapToInt(Long::intValue).sum();
+                criterionSpreads.add(new ArchitectureEvaluationEvent.CriterionSpread(
+                        entry.getKey(),
+                        majority,
+                        votes.keySet().stream()
+                                .sorted(ArchitectureEvaluationService::byBand)
+                                .toList(),
+                        voted,
+                        attempted - voted));
+            }
+        }
+        if (!rubricMode) {
+            seen.addAll(overallVotes.keySet());
+        }
+
+        String derived = null;
+        for (String band : criterionMajorities) {
+            if (derived == null || byBand(band, derived) > 0) {
+                derived = band;
+            }
+        }
+        String keptVerdict = rubricMode ? derived : majority(overallVotes);
+
+        int sampleCount = rubricMode
+                ? rubricVoters
+                : overallVotes.values().stream().mapToInt(Long::intValue).sum();
         int failed = attempted - sampleCount;
-        String majority = majority(votes);
+
+        boolean unstable = rubricMode
+                ? criterionSpreads.stream().anyMatch(criterion ->
+                        criterion.distinctBands().size() > 1 || criterion.failedSamples() > 0)
+                : !(overallVotes.size() == 1 && failed == 0);
 
         NarrativeModel.Narrative kept = samples.get(0);
-        if (majority != null) {
+        if (keptVerdict != null) {
             for (NarrativeModel.Narrative sample : samples) {
-                if (majority.equals(sample.suggestedVerdict())) {
+                if (keptVerdict.equals(ownVerdict(sample))) {
                     kept = sample;
                     break;
                 }
             }
         }
         NarrativeModel.Narrative narrative = totals(kept, samples);
-        if (votes.size() == 1 && failed == 0) {
+        if (!unstable) {
             return new SampledNarrative(narrative, null);
         }
 
-        List<String> distinct = votes.keySet().stream()
-                .sorted(ArchitectureEvaluationService::byBand)
-                .toList();
+        List<String> distinct = List.copyOf(seen);
         return new SampledNarrative(narrative, new ArchitectureEvaluationEvent.NarrativeSpread(
                 sampleCount,
-                majority,
+                keptVerdict,
                 distinct,
                 distinct.isEmpty() ? null : distinct.get(0),
                 distinct.isEmpty() ? null : distinct.get(distinct.size() - 1),
                 attempted,
-                failed));
+                failed,
+                criterionSpreads));
+    }
+
+    /**
+     * A sample's own overall band: its worst valid criterion band, or its holistic band for
+     * a reply that carried no rubric entries.
+     *
+     * <p>Used only to decide whose prose to keep, never to decide the published band -- that
+     * is the worst of the per-criterion majorities, which no single sample owns.
+     */
+    private static String ownVerdict(NarrativeModel.Narrative sample) {
+        String worst = null;
+        for (NarrativeModel.CriterionBand band : sample.criterionBands()) {
+            if (band.band() != null && (worst == null || byBand(band.band(), worst) > 0)) {
+                worst = band.band();
+            }
+        }
+        return worst != null ? worst : sample.suggestedVerdict();
     }
 
     /** The most-voted band; a tie goes to the worse one. */
@@ -396,7 +487,7 @@ public class ArchitectureEvaluationService {
         }
         return new NarrativeModel.Narrative(kept.summary(), kept.verdictRationale(),
                 kept.suggestedVerdict(), kept.additionalFindings(), kept.questionForUser(),
-                latencyMs, promptTokens, completionTokens, kept.model());
+                kept.criterionBands(), latencyMs, promptTokens, completionTokens, kept.model());
     }
 
     /**

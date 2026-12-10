@@ -33,7 +33,7 @@ public class EvaluatorProperties {
      * changes what the model is asked for: a prompt change that is not reflected here turns
      * the provenance into decoration.
      */
-    private String promptVersion = "2";
+    private String promptVersion = "3";
 
     /**
      * How long the model may take before the deterministic evaluation is published instead.

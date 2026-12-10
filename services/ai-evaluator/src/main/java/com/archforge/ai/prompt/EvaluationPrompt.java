@@ -106,8 +106,11 @@ public final class EvaluationPrompt {
         prompt.append("## 7. Measured strengths\n\n");
         prompt.append(bulletList(analysis.strengths(), "None measured.")).append("\n");
 
+        prompt.append("## 8. The rubric: one band per criterion\n\n");
+        prompt.append(rubric()).append("\n");
+
         if (references != null && !references.isEmpty()) {
-            prompt.append("## 8. Reference architectures retrieved from the knowledge base\n\n");
+            prompt.append("## 9. Reference architectures retrieved from the knowledge base\n\n");
             prompt.append(bulletList(references.stream()
                     .map(reference -> String.format(Locale.ROOT, "%s (similarity %.2f): %s",
                             reference.title(), reference.similarity(), reference.snippet()))
@@ -349,6 +352,32 @@ public final class EvaluationPrompt {
         return out.toString();
     }
 
+    // ------------------------------------------------------------------ the rubric
+
+    /**
+     * The criterion list the reply is scored against.
+     *
+     * <p>Rendered from {@link ArchitectureAnalysis.Criterion} rather than written out here,
+     * so the prompt and the aggregation cannot disagree about what a valid key is: adding a
+     * criterion is one enum constant, and a key the prompt never mentioned is rejected by
+     * the same type that built the prompt.
+     */
+    private static String rubric() {
+        StringBuilder out = new StringBuilder();
+        out.append("""
+                Score each criterion separately, with the band that the evidence above supports \
+                for that dimension alone. They are the same dimensions the deterministic \
+                evaluator scores, so a band here and a finding above are about the same thing \
+                rather than two parallel vocabularies.
+
+                """);
+        for (ArchitectureAnalysis.Criterion criterion : ArchitectureAnalysis.Criterion.values()) {
+            out.append(String.format(Locale.ROOT, "  - %s: %s%n",
+                    criterion.key(), criterion.description()));
+        }
+        return out.toString();
+    }
+
     // ------------------------------------------------------------ return contract
 
     private static String returnContract(ArchitectureAnalysis analysis) {
@@ -356,12 +385,18 @@ public final class EvaluationPrompt {
                 Return JSON only, with no prose before or after it. Shape:
 
                 {
+                  "criteria": [
+                    {
+                      "key": "one of the rubric keys above",
+                      "band": "strong | sound | needs work | at risk | not viable",
+                      "reason": "1-2 sentences citing the measurement that decides this band"
+                    }
+                  ],
                   "summary": "3-5 sentences: what this design does well, what actually limits \
                 it under this workload, and the single highest-value change to make next. \
                 Reference specific numbers.",
                   "verdictRationale": "2-3 sentences on why the computed score is what it is, \
                 from the measurements.",
-                  "suggestedVerdict": "strong | sound | needs work | at risk | not viable",
                   "additionalFindings": [
                     {
                       "title": "short claim",
@@ -378,16 +413,20 @@ public final class EvaluationPrompt {
                   "questionForUser": "one question only the designer can answer, or null"
                 }
 
+                Rules for criteria: return exactly one entry per rubric key listed above, using \
+                those keys and no others. An unrecognised key is ignored, and an unrecognised \
+                band counts as no answer for that criterion -- so a missing or invented entry \
+                is an abstention, not a vote at either end of the scale.
+
+                There is no overall verdict field. The overall suggested band is derived from \
+                your per-criterion bands (the majority per criterion, then the worst of those \
+                majorities), so it cannot be stated separately from them and cannot contradict \
+                them.
+
                 Rules for additionalFindings: include one only if you have a measurement from \
                 this run that supports it and it is not already listed above. An empty array \
                 is the correct and expected answer when the established findings already \
                 cover it. Do not restate the established findings here.
-
-                suggestedVerdict is your own band for this design from the evidence, chosen \
-                from exactly the five labels above -- it may match the computed verdict and it \
-                does not revise it. It is asked for so repeated samples can be checked against \
-                each other: a judge that gives two different bands for the same design is not \
-                a measurement, and the disagreement is reported rather than hidden.
                 """;
     }
 
