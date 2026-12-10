@@ -5,6 +5,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -50,6 +51,25 @@ public class ProblemController {
     @GetMapping("/problems/stats")
     public ProblemDtos.CatalogStats stats() {
         return problems.stats();
+    }
+
+    /** The caller's saved problems. A literal path, matched before {slugOrId}. */
+    @GetMapping("/problems/saved")
+    public List<ProblemDtos.ProblemSummary> saved(Authentication authentication,
+                                                  @RequestParam(defaultValue = "50") int limit) {
+        return problems.savedProblems(authentication.getName(), limit);
+    }
+
+    @PostMapping("/problems/{id}/save")
+    public ResponseEntity<Void> save(Authentication authentication, @PathVariable UUID id) {
+        problems.saveProblem(authentication.getName(), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @DeleteMapping("/problems/{id}/save")
+    public ResponseEntity<Void> unsave(Authentication authentication, @PathVariable UUID id) {
+        problems.unsaveProblem(authentication.getName(), id);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/problems/{slugOrId}")

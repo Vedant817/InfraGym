@@ -13,6 +13,7 @@ export function allowedRoute(parts: string[], method: string): boolean {
     if (parts.length === 2) return method === "GET" || method === "PUT";
     if (parts.length === 3) {
       if (child === "leaderboard") return method === "GET";
+      if (child === "save") return method === "POST" || method === "DELETE";
       return method === "POST" && (child === "submit-review" || child === "review" || child === "archive");
     }
     return false;

@@ -12,6 +12,7 @@ import com.archforge.design.problems.RubricOutcome;
 import com.archforge.design.repository.LeaderboardEntryRepository;
 import com.archforge.design.repository.ProblemRepository;
 import com.archforge.design.repository.ProblemResultRepository;
+import com.archforge.design.repository.SavedProblemRepository;
 import com.archforge.design.repository.SubmissionRepository;
 import com.archforge.design.web.ProblemDtos;
 import com.archforge.design.web.ScenarioCatalog;
@@ -54,15 +55,17 @@ public class ProblemService {
 
     private final ProblemRepository problems;
     private final ProblemResultRepository results;
+    private final SavedProblemRepository saved;
     private final LeaderboardEntryRepository leaderboard;
     private final SubmissionRepository submissions;
     private final ObjectMapper objectMapper;
 
     public ProblemService(ProblemRepository problems, ProblemResultRepository results,
-                          LeaderboardEntryRepository leaderboard, SubmissionRepository submissions,
-                          ObjectMapper objectMapper) {
+                          SavedProblemRepository saved, LeaderboardEntryRepository leaderboard,
+                          SubmissionRepository submissions, ObjectMapper objectMapper) {
         this.problems = problems;
         this.results = results;
+        this.saved = saved;
         this.leaderboard = leaderboard;
         this.submissions = submissions;
         this.objectMapper = objectMapper;
@@ -318,6 +321,37 @@ public class ProblemService {
                 .toList();
         return new ProblemDtos.ProfileView(userId, solved, entries.size(), totalScore,
                 results.countByUserId(userId), best, runs);
+    }
+
+    // ------------------------------------------------------------------ saved lists
+
+    /** Saves a published problem for the caller. Saving twice is a no-op. */
+    @Transactional
+    public void saveProblem(String userId, UUID problemId) {
+        problems.findById(problemId)
+                .filter(problem -> problem.getStatus().isPublic())
+                .orElseThrow(ProblemService::notFound);
+        var key = new com.archforge.design.domain.SavedProblemEntity.Key(userId, problemId);
+        if (saved.findById(key).isEmpty()) {
+            saved.save(com.archforge.design.domain.SavedProblemEntity.of(userId, problemId));
+        }
+    }
+
+    /** Removes a saved problem. Removing one that is not saved is a no-op. */
+    @Transactional
+    public void unsaveProblem(String userId, UUID problemId) {
+        saved.deleteById(new com.archforge.design.domain.SavedProblemEntity.Key(userId, problemId));
+    }
+
+    /** The caller's saved problems, newest first. */
+    @Transactional(readOnly = true)
+    public List<ProblemDtos.ProblemSummary> savedProblems(String userId, int limit) {
+        return saved.findByUserIdOrderBySavedAtDesc(userId, PageRequest.of(0, clamp(limit)))
+                .stream()
+                .map(entry -> problems.findById(entry.getProblemId()).orElse(null))
+                .filter(java.util.Objects::nonNull)
+                .map(this::summary)
+                .toList();
     }
 
     /** A scored run, owner-only. */
