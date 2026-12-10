@@ -72,6 +72,21 @@ public class ProblemController {
         return ResponseEntity.noContent().build();
     }
 
+    @GetMapping("/problems/{id}/discussion")
+    public List<ProblemDtos.PostView> discussion(@PathVariable UUID id,
+                                                 @RequestParam(defaultValue = "50") int limit) {
+        return problems.discussion(id, limit);
+    }
+
+    @PostMapping("/problems/{id}/discussion")
+    public ResponseEntity<ProblemDtos.PostView> post(Authentication authentication,
+                                                     @PathVariable UUID id,
+                                                     @RequestBody ProblemDtos.CreatePostRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(problems.post(
+                authentication.getName(), authentication.getName(), id,
+                request == null ? null : request.body()));
+    }
+
     @GetMapping("/problems/{slugOrId}")
     public ProblemDtos.ProblemDetail get(Authentication authentication,
                                          @PathVariable String slugOrId) {

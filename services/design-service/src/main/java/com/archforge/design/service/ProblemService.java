@@ -12,6 +12,7 @@ import com.archforge.design.problems.RubricOutcome;
 import com.archforge.design.repository.LeaderboardEntryRepository;
 import com.archforge.design.repository.ProblemRepository;
 import com.archforge.design.repository.ProblemResultRepository;
+import com.archforge.design.repository.ProblemPostRepository;
 import com.archforge.design.repository.SavedProblemRepository;
 import com.archforge.design.repository.SubmissionRepository;
 import com.archforge.design.web.ProblemDtos;
@@ -56,16 +57,19 @@ public class ProblemService {
     private final ProblemRepository problems;
     private final ProblemResultRepository results;
     private final SavedProblemRepository saved;
+    private final ProblemPostRepository posts;
     private final LeaderboardEntryRepository leaderboard;
     private final SubmissionRepository submissions;
     private final ObjectMapper objectMapper;
 
     public ProblemService(ProblemRepository problems, ProblemResultRepository results,
-                          SavedProblemRepository saved, LeaderboardEntryRepository leaderboard,
+                          SavedProblemRepository saved, ProblemPostRepository posts,
+                          LeaderboardEntryRepository leaderboard,
                           SubmissionRepository submissions, ObjectMapper objectMapper) {
         this.problems = problems;
         this.results = results;
         this.saved = saved;
+        this.posts = posts;
         this.leaderboard = leaderboard;
         this.submissions = submissions;
         this.objectMapper = objectMapper;
@@ -352,6 +356,40 @@ public class ProblemService {
                 .filter(java.util.Objects::nonNull)
                 .map(this::summary)
                 .toList();
+    }
+
+    // ------------------------------------------------------------------ discussions
+
+    /** Posts to a published problem's discussion. */
+    @Transactional
+    public ProblemDtos.PostView post(String userId, String authorName, UUID problemId, String body) {
+        problems.findById(problemId)
+                .filter(problem -> problem.getStatus().isPublic())
+                .orElseThrow(ProblemService::notFound);
+        if (body == null || body.isBlank()) {
+            throw badRequest("A post needs a body");
+        }
+        if (body.length() > 10_000) {
+            throw badRequest("A post is at most 10000 characters");
+        }
+        return toPostView(posts.save(com.archforge.design.domain.ProblemPostEntity.create(
+                problemId, userId, authorName, body.trim())));
+    }
+
+    /** A published problem's discussion, newest first. */
+    @Transactional(readOnly = true)
+    public List<ProblemDtos.PostView> discussion(UUID problemId, int limit) {
+        problems.findById(problemId)
+                .filter(problem -> problem.getStatus().isPublic())
+                .orElseThrow(ProblemService::notFound);
+        return posts.findByProblemIdOrderByCreatedAtDesc(problemId, PageRequest.of(0, clamp(limit)))
+                .stream().map(ProblemService::toPostView).toList();
+    }
+
+    private static ProblemDtos.PostView toPostView(
+            com.archforge.design.domain.ProblemPostEntity post) {
+        return new ProblemDtos.PostView(post.getId(), post.getAuthorId(), post.getAuthorName(),
+                post.getBody(), post.getCreatedAt());
     }
 
     /** A scored run, owner-only. */

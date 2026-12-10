@@ -42,6 +42,7 @@ class SavedProblemServiceTest {
         results = mock(ProblemResultRepository.class);
         saved = mock(SavedProblemRepository.class);
         service = new ProblemService(problems, results, saved,
+                mock(com.archforge.design.repository.ProblemPostRepository.class),
                 mock(LeaderboardEntryRepository.class), mock(SubmissionRepository.class),
                 new ObjectMapper());
     }

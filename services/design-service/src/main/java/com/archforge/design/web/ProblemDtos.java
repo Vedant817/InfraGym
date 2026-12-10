@@ -114,6 +114,15 @@ public final class ProblemDtos {
             Instant createdAt) {
     }
 
+    /** One discussion post, as the problem page renders it. */
+    public record PostView(UUID id, String authorId, String authorName, String body,
+                           Instant createdAt) {
+    }
+
+    /** A new discussion post. */
+    public record CreatePostRequest(String body) {
+    }
+
     /** Aggregate counts for the catalog header. */
     public record CatalogStats(long published, long inReview, long draft) {
     }
