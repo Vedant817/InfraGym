@@ -103,7 +103,28 @@ public class EvaluatorProperties {
         /** Overrides the auto-configured model id. */
         private String name = "";
 
-        private Double temperature = 0.2;
+        /**
+         * The decoding temperature sent with every sample.
+         *
+         * <p>Zero by default because a judge is asked to report the design, not to be
+         * creative about it: at any positive temperature the same design can draw two
+         * different bands, and the recorded spread then describes the sampling rather than
+         * the model's uncertainty. Temperature 0 reduces that variance but does not remove
+         * it -- batch shape and hardware can still move a token probability -- which is why
+         * the seed and the self-consistency spread remain.
+         */
+        private Double temperature = 0.0;
+
+        /**
+         * The sampling seed sent where the provider accepts one.
+         *
+         * <p>Best-effort by nature: OpenAI-compatible APIs accept a seed but do not promise
+         * a deterministic completion, and a provider may ignore it entirely. It is still
+         * sent and recorded in the evaluation's provenance, because "the same decoding was
+         * requested" is a fact a reader can check, while silently dropping it would make a
+         * rerun look more reproducible than it is.
+         */
+        private Integer seed = 42;
 
         private Integer maxTokens = 2_000;
 
@@ -113,7 +134,12 @@ public class EvaluatorProperties {
          * the null would be a different value from the one the model saw.
          */
         public Double effectiveTemperature() {
-            return temperature == null ? 0.2 : temperature;
+            return temperature == null ? 0.0 : temperature;
+        }
+
+        /** The seed actually sent. Same reason as {@link #effectiveTemperature()}. */
+        public Integer effectiveSeed() {
+            return seed == null ? 42 : seed;
         }
 
         /** The max tokens actually sent. Same reason as {@link #effectiveTemperature()}. */

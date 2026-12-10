@@ -86,7 +86,12 @@ archforge:
       # the failure mode the exclusion above exists to survive.
       credential-present: ${OPENAI_API_KEY:+true}
       name: ${OPENAI_MODEL:}
-      temperature: ${ARCHFORGE_EVALUATOR_TEMPERATURE:0.2}
+      # Pinned decoding, so two evaluations of the same design do not differ because of the
+      # sampling. Temperature 0 removes the sampling variance; the seed makes a rerun start
+      # from the same state where the provider honours it (OpenAI-compatible APIs accept it
+      # but do not guarantee determinism). A null value falls back to these same defaults.
+      temperature: ${ARCHFORGE_EVALUATOR_TEMPERATURE:0.0}
+      seed: ${ARCHFORGE_EVALUATOR_SEED:42}
       max-tokens: ${ARCHFORGE_EVALUATOR_MAX_TOKENS:2000}
     # The narrative is a bonus on top of an evaluation that is already computed. Bounded so a
     # slow provider cannot hold up a submission the reader is waiting on.

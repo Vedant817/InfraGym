@@ -569,12 +569,13 @@ public class ArchitectureEvaluationService {
      * <p>Read from the same effective values the model call uses, never from the raw
      * configuration: a null temperature is coalesced to a default at the call site, and
      * provenance that reported the null would describe a call that never happened. An
-     * ordered map rather than a record, so a future parameter (a seed, a top-p) is added
-     * without changing the contract's shape.
+     * ordered map rather than a record, so a future parameter (a top-p) is added without
+     * changing the contract's shape.
      */
     private Map<String, Object> modelParameters() {
         Map<String, Object> parameters = new LinkedHashMap<>();
         parameters.put("temperature", properties.getModel().effectiveTemperature());
+        parameters.put("seed", properties.getModel().effectiveSeed());
         parameters.put("maxTokens", properties.getModel().effectiveMaxTokens());
         return parameters;
     }

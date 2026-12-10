@@ -282,10 +282,23 @@ public class SpringAiNarrativeModel implements NarrativeModel {
         }
     }
 
-    private OpenAiChatOptions options() {
+    /**
+     * The request options every sample is sent with.
+     *
+     * <p>Temperature and seed come from configuration rather than from provider defaults:
+     * a default that changed between two evaluations would make the spread say something
+     * about the provider instead of about the judge. {@code OpenAiChatOptions} accepts both
+     * fields, so the seed is genuinely sent; a provider that ignores it is not simulated by
+     * dropping it here, because the request should record what was asked for either way.
+     *
+     * <p>Package-private rather than private so a test can assert on the exact options
+     * object the request is built with, without standing up a provider or a chat client.
+     */
+    OpenAiChatOptions options() {
         EvaluatorProperties.Model model = properties.getModel();
         OpenAiChatOptions.Builder builder = OpenAiChatOptions.builder()
                 .temperature(model.effectiveTemperature())
+                .seed(model.effectiveSeed())
                 .maxTokens(model.effectiveMaxTokens());
         if (model.getName() != null && !model.getName().isBlank()) {
             builder.model(model.getName());

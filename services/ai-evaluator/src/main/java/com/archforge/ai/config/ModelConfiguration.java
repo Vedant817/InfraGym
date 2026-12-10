@@ -72,6 +72,7 @@ public class ModelConfiguration {
         EvaluatorProperties.Model model = properties.getModel();
         OpenAiChatOptions.Builder builder = OpenAiChatOptions.builder()
                 .temperature(model.effectiveTemperature())
+                .seed(model.effectiveSeed())
                 .maxTokens(model.effectiveMaxTokens());
         if (model.getName() != null && !model.getName().isBlank()) {
             builder.model(model.getName());

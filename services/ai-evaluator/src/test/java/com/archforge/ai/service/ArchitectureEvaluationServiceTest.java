@@ -321,6 +321,7 @@ class ArchitectureEvaluationServiceTest {
             EvaluatorProperties configured = new EvaluatorProperties();
             configured.setPromptVersion("7");
             configured.getModel().setTemperature(0.0);
+            configured.getModel().setSeed(7);
             configured.getModel().setMaxTokens(512);
 
             ArchitectureEvaluationEvent published = service(
@@ -333,6 +334,7 @@ class ArchitectureEvaluationServiceTest {
                 softly.assertThat(published.modelParameters())
                         .as("the sampling settings, as actually sent")
                         .containsEntry("temperature", 0.0)
+                        .containsEntry("seed", 7)
                         .containsEntry("maxTokens", 512);
             });
         }
@@ -342,13 +344,15 @@ class ArchitectureEvaluationServiceTest {
         void recordsTheEffectiveDefaults() {
             EvaluatorProperties configured = new EvaluatorProperties();
             configured.getModel().setTemperature(null);
+            configured.getModel().setSeed(null);
             configured.getModel().setMaxTokens(null);
 
             ArchitectureEvaluationEvent published = service(
                     new ModelConfiguration.NoModelNarrativeModel(), configured).evaluate(badRun());
 
             assertThat(published.modelParameters())
-                    .containsEntry("temperature", 0.2)
+                    .containsEntry("temperature", 0.0)
+                    .containsEntry("seed", 42)
                     .containsEntry("maxTokens", 2_000);
         }
     }
