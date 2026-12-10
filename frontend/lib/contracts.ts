@@ -322,6 +322,8 @@ export interface Profile {
   currentStreak: number;
   longestStreak: number;
   activeDays: number;
+  /** ISO dates of active days, oldest first. */
+  activeDayDates?: string[];
 }
 
 /** A token session. `token` is sent as `Authorization: Bearer <token>`. */

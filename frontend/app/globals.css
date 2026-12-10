@@ -308,3 +308,8 @@ a { text-decoration-thickness: 1px; }
   table { font-size: 11px; }
   th, td { padding: 8px 7px; }
 }
+
+/* Streak calendar: a GitHub-style grid, one square per day. */
+.streak-grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 12px); gap: 3px; margin: 10px 0 6px; overflow-x: auto; padding-bottom: 4px; }
+.streak-cell { width: 12px; height: 12px; border-radius: 2px; background: #e2e8e6; }
+.streak-cell.active { background: var(--accent); }
