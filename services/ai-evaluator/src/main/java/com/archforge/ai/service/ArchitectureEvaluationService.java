@@ -48,18 +48,6 @@ public class ArchitectureEvaluationService {
     static final int AWAIT_TIMEOUT_SECONDS = 15;
 
     /**
-     * The model's verdict bands, best to worst.
-     *
-     * <p>Ordered so {@code min} and {@code max} in a recorded spread mean the same thing to
-     * every run and every reader: the best band any sample gave and the worst. A value
-     * outside this list -- a model that answered in prose instead of a band -- sorts after
-     * the known ones and then alphabetically, so it is still comparable rather than
-     * silently dropped from the spread.
-     */
-    private static final List<String> VERDICT_BANDS =
-            List.of("strong", "sound", "needs work", "at risk", "not viable");
-
-    /**
      * Runs the model off the listener thread.
      *
      * <p>The listener thread is shared by every evaluation this instance is handling. A model
@@ -182,48 +170,94 @@ public class ArchitectureEvaluationService {
                     () -> narrativeModel.narrate(summary, analysis, references), modelExecutor));
         }
 
+        // Every sample that answered is kept, even when a later one fails: the batch is
+        // evidence about the model, and throwing away the answered draws because one of them
+        // did not come back would report less than was actually observed.
         List<NarrativeModel.Narrative> answered = new ArrayList<>(samples);
         long deadline = System.nanoTime()
                 + TimeUnit.MILLISECONDS.toNanos(properties.getModelTimeoutMillis());
-        try {
-            for (CompletableFuture<NarrativeModel.Narrative> future : futures) {
-                long remaining = deadline - System.nanoTime();
-                if (remaining <= 0) {
-                    throw new TimeoutException();
-                }
-                answered.add(future.get(remaining, TimeUnit.NANOSECONDS));
+        boolean timedOut = false;
+        boolean interrupted = false;
+        String lastFailure = null;
+        int next = 0;
+        for (; next < futures.size(); next++) {
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) {
+                timedOut = true;
+                break;
             }
-        } catch (TimeoutException e) {
+            try {
+                answered.add(futures.get(next).get(remaining, TimeUnit.NANOSECONDS));
+            } catch (ExecutionException e) {
+                // One sample failing is not the model failing: the others may still answer,
+                // and their agreement (or not) is the thing being measured.
+                meterRegistry.counter("evaluator.model.failed").increment();
+                lastFailure = e.getCause() == null ? e.getMessage() : e.getCause().getMessage();
+                log.warn("Model sample {} failed: {}", next, lastFailure);
+            } catch (TimeoutException e) {
+                timedOut = true;
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+
+        if (timedOut || interrupted) {
+            // The futures that already finished are still results; only the ones still
+            // running are given up on. Salvage before cancelling, so a draw that completed
+            // while the deadline was being checked is not thrown away by the cancel.
+            for (int i = next; i < futures.size(); i++) {
+                NarrativeModel.Narrative completed = completed(futures.get(i));
+                if (completed != null) {
+                    answered.add(completed);
+                }
+            }
             cancel(futures);
+        }
+        if (timedOut) {
             meterRegistry.counter("evaluator.model.timeout").increment();
-            log.warn("Model did not respond within {} ms for the evaluation in progress; "
-                            + "publishing the deterministic evaluation without it",
+            log.warn("Model did not answer {} of {} sample(s) within {} ms; publishing what it "
+                            + "did answer", samples - answered.size(), samples,
                     properties.getModelTimeoutMillis());
+        }
+        if (interrupted) {
+            meterRegistry.counter("evaluator.model.interrupted").increment();
+        }
+
+        if (answered.isEmpty()) {
+            if (interrupted) {
+                return SampledNarrative.single(NarrativeModel.Narrative.unavailable(
+                        "No narrative was generated: the evaluation was interrupted."));
+            }
+            if (!timedOut && lastFailure != null) {
+                return SampledNarrative.single(NarrativeModel.Narrative.unavailable(
+                        "No narrative was generated: the model call failed (" + lastFailure
+                                + "). The score, verdict and findings below are the complete "
+                                + "arithmetic evaluation and are unaffected."));
+            }
             return SampledNarrative.single(NarrativeModel.Narrative.unavailable(String.format(
                     Locale.ROOT,
                     "No narrative was generated: the model did not respond within %d ms. The "
                             + "score, verdict and findings below are the complete arithmetic "
                             + "evaluation and are unaffected.",
                     properties.getModelTimeoutMillis())));
-        } catch (ExecutionException e) {
-            cancel(futures);
-            meterRegistry.counter("evaluator.model.failed").increment();
-            log.warn("Model call failed: {}", e.getCause() == null ? e.getMessage()
-                    : e.getCause().getMessage());
-            return SampledNarrative.single(NarrativeModel.Narrative.unavailable(
-                    "No narrative was generated: the model call failed (" + e.getMessage()
-                            + "). The score, verdict and findings below are the complete "
-                            + "arithmetic evaluation and are unaffected."));
-        } catch (InterruptedException e) {
-            cancel(futures);
-            Thread.currentThread().interrupt();
-            meterRegistry.counter("evaluator.model.interrupted").increment();
-            return SampledNarrative.single(NarrativeModel.Narrative.unavailable(
-                    "No narrative was generated: the evaluation was interrupted."));
         }
 
-        meterRegistry.counter("evaluator.model.succeeded").increment();
-        return combine(answered);
+        if (answered.size() == samples) {
+            meterRegistry.counter("evaluator.model.succeeded").increment();
+        }
+        return combine(answered, samples);
+    }
+
+    /** A future's value if it finished normally, or null if it failed or is still running. */
+    private static NarrativeModel.Narrative completed(
+            CompletableFuture<NarrativeModel.Narrative> future) {
+        if (!future.isDone() || future.isCompletedExceptionally() || future.isCancelled()) {
+            return null;
+        }
+        return future.getNow(null);
     }
 
     private static void cancel(List<CompletableFuture<NarrativeModel.Narrative>> futures) {
@@ -251,17 +285,20 @@ public class ArchitectureEvaluationService {
      * Reduces the samples to one narrative, and records how far they disagreed.
      *
      * <p>The agreement rule is exact equality of the model's own suggested band. If every
-     * sample that committed to one agrees, the first of them is kept and nothing is recorded.
-     * If they differ, the value with the most votes is kept -- ties go to the worse band,
-     * because a judge that cannot decide between "sound" and "needs work" should not be
-     * reported as the friendlier one -- and a {@link ArchitectureEvaluationEvent.NarrativeSpread}
-     * carries the distinct values and the best/worst ends. A sample that returned no band does
-     * not vote; silence is not agreement.
+     * sample that committed to one agrees <em>and every attempted sample voted</em>, the
+     * first of them is kept and nothing is recorded. If they differ, the value with the most
+     * votes is kept -- ties go to the worse band, because a judge that cannot decide between
+     * "sound" and "needs work" should not be reported as the friendlier one -- and a
+     * {@link ArchitectureEvaluationEvent.NarrativeSpread} carries the distinct values, the
+     * best/worst ends and how many samples were attempted versus how many did not vote. A
+     * sample that returned no band does not vote; silence is not agreement, and a spread is
+     * recorded whenever the batch was partial even if the survivors agree.
      *
      * <p>The arithmetic's score and verdict are not inputs here at all. This chooses prose and
      * records a spread; it has no way to change a measurement.
      */
-    private static SampledNarrative combine(List<NarrativeModel.Narrative> samples) {
+    private static SampledNarrative combine(List<NarrativeModel.Narrative> samples,
+                                            int attempted) {
         Map<String, Long> votes = new LinkedHashMap<>();
         for (NarrativeModel.Narrative sample : samples) {
             if (sample.suggestedVerdict() != null) {
@@ -271,6 +308,8 @@ public class ArchitectureEvaluationService {
 
         NarrativeModel.Narrative kept = samples.get(0);
         if (votes.isEmpty()) {
+            // Nothing voted, so there is no distribution to describe; the unavailable
+            // narrative and the degraded flag already say the model contributed nothing.
             return new SampledNarrative(totals(kept, samples), null);
         }
 
@@ -282,7 +321,9 @@ public class ArchitectureEvaluationService {
             }
         }
         NarrativeModel.Narrative narrative = totals(kept, samples);
-        if (votes.size() == 1) {
+        int sampleCount = votes.values().stream().mapToInt(Long::intValue).sum();
+        int failed = attempted - sampleCount;
+        if (votes.size() == 1 && failed == 0) {
             return new SampledNarrative(narrative, null);
         }
 
@@ -290,11 +331,13 @@ public class ArchitectureEvaluationService {
                 .sorted(ArchitectureEvaluationService::byBand)
                 .toList();
         return new SampledNarrative(narrative, new ArchitectureEvaluationEvent.NarrativeSpread(
-                votes.values().stream().mapToInt(Long::intValue).sum(),
+                sampleCount,
                 majority,
                 distinct,
                 distinct.get(0),
-                distinct.get(distinct.size() - 1)));
+                distinct.get(distinct.size() - 1),
+                attempted,
+                failed));
     }
 
     /** The most-voted band; a tie goes to the worse one. */
@@ -314,10 +357,10 @@ public class ArchitectureEvaluationService {
     /**
      * Orders two model bands best first.
      *
-     * <p>Known bands follow {@link #VERDICT_BANDS}; anything else sorts after them, then
-     * alphabetically. Deterministic on purpose: the ordering decides the recorded min and max,
-     * so an ordering that depended on hash order would give the same samples different spread
-     * bounds on different runs.
+     * <p>Known bands follow {@link NarrativeModel#VERDICT_BANDS}; anything else sorts after
+     * them, then alphabetically. Deterministic on purpose: the ordering decides the recorded
+     * min and max, so an ordering that depended on hash order would give the same samples
+     * different spread bounds on different runs.
      */
     private static int byBand(String left, String right) {
         int leftRank = bandRank(left);
@@ -327,8 +370,8 @@ public class ArchitectureEvaluationService {
     }
 
     private static int bandRank(String band) {
-        int index = VERDICT_BANDS.indexOf(band);
-        return index < 0 ? VERDICT_BANDS.size() : index;
+        int index = NarrativeModel.VERDICT_BANDS.indexOf(band);
+        return index < 0 ? NarrativeModel.VERDICT_BANDS.size() : index;
     }
 
     /**

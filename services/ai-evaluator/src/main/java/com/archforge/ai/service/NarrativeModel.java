@@ -19,6 +19,35 @@ import java.util.List;
 public interface NarrativeModel {
 
     /**
+     * The verdict bands a model may suggest, best to worst.
+     *
+     * <p>Shared with the service that orders samples: that order decides the spread's
+     * {@code min} and {@code max}, so the vocabulary and its ranking have to be one
+     * definition rather than two that can drift apart.
+     */
+    List<String> VERDICT_BANDS =
+            List.of("strong", "sound", "needs work", "at risk", "not viable");
+
+    /**
+     * Normalises a suggested band, or returns null when it is not one of {@link #VERDICT_BANDS}.
+     *
+     * <p>An unrecognised band is an abstention, not a vote at the bottom of the scale. A model
+     * that answers "excellent" has not said the design is the worst one; counting it as a
+     * worst-ranked vote would both poison the majority and put a made-up band in the spread's
+     * {@code max}. Dropping it leaves the sample recorded as one that did not vote, which is
+     * what happened: the model gave an answer this vocabulary cannot compare.
+     */
+    static String normaliseVerdict(String suggestedVerdict) {
+        if (suggestedVerdict == null || suggestedVerdict.isBlank()) {
+            return null;
+        }
+        String normalised = suggestedVerdict.trim()
+                .toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("\\s+", " ");
+        return VERDICT_BANDS.contains(normalised) ? normalised : null;
+    }
+
+    /**
      * What the model said.
      *
      * @param summary the run
@@ -43,7 +72,8 @@ public interface NarrativeModel {
      * is a null check at every consumer.
      *
      * @param suggestedVerdict the band the model itself would assign, normalised to lower
-     *                         case, or null when it did not commit to one. It is the value
+     *                         case, or null when it did not commit to one or named a band
+     *                         outside {@link NarrativeModel#VERDICT_BANDS}. It is the value
      *                         self-consistency compares across samples; it never reaches the
      *                         published verdict, which stays the arithmetic's
      * @param additionalFindings findings the model raised that the arithmetic did not, and
@@ -64,13 +94,7 @@ public interface NarrativeModel {
             summary = summary == null || summary.isBlank()
                     ? "" : summary.trim();
             verdictRationale = verdictRationale == null ? "" : verdictRationale.trim();
-            if (suggestedVerdict == null || suggestedVerdict.isBlank()) {
-                suggestedVerdict = null;
-            } else {
-                suggestedVerdict = suggestedVerdict.trim()
-                        .toLowerCase(java.util.Locale.ROOT)
-                        .replaceAll("\\s+", " ");
-            }
+            suggestedVerdict = normaliseVerdict(suggestedVerdict);
             additionalFindings = additionalFindings == null
                     ? List.of() : List.copyOf(additionalFindings);
             questionForUser = questionForUser == null || questionForUser.isBlank()

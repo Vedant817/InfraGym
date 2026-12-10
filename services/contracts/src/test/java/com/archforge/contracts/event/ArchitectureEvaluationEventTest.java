@@ -64,7 +64,7 @@ class ArchitectureEvaluationEventTest {
                 List.of(), List.of(), "none", 12, 0, 0, true, "No model", Instant.now(),
                 "7", Map.of("temperature", 0.0, "maxTokens", 512),
                 new ArchitectureEvaluationEvent.NarrativeSpread(3, "needs work",
-                        List.of("needs work", "at risk"), "needs work", "at risk"));
+                        List.of("needs work", "at risk"), "needs work", "at risk", 4, 1));
 
         ArchitectureEvaluationEvent read =
                 mapper.readValue(mapper.writeValueAsString(event),
@@ -76,5 +76,26 @@ class ArchitectureEvaluationEventTest {
                 .containsEntry("maxTokens", 512);
         assertThat(read.narrativeSpread())
                 .isEqualTo(event.narrativeSpread());
+        assertThat(read.narrativeSpread().attemptedSamples()).isEqualTo(4);
+        assertThat(read.narrativeSpread().failedSamples()).isEqualTo(1);
+    }
+
+    @Test
+    void aSpreadFromBeforeTheCountsExistedReadsAsACompleteBatch() throws Exception {
+        String json = """
+                {
+                  "sampleCount": 3,
+                  "keptVerdict": "needs work",
+                  "distinctVerdicts": ["needs work", "at risk"],
+                  "minVerdict": "needs work",
+                  "maxVerdict": "at risk"
+                }
+                """;
+
+        ArchitectureEvaluationEvent.NarrativeSpread spread =
+                mapper.readValue(json, ArchitectureEvaluationEvent.NarrativeSpread.class);
+
+        assertThat(spread.attemptedSamples()).isEqualTo(3);
+        assertThat(spread.failedSamples()).isZero();
     }
 }

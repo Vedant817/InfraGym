@@ -25,23 +25,27 @@ function of measured inputs cannot vary between runs.
 | # | Practice | Why it removes variance | Where it lands |
 | --- | --- | --- | --- |
 | 1 | Pin the model, prompt version and parameters in the stored evaluation | An unexplained 50-vs-60 is usually a different prompt or model, not luck | `evaluations.model` already exists; add `prompt_version` |
-| 2 | Structured output: one score per rubric criterion, each with its evidence | Decomposed judgements agree far more than one holistic number | evaluator prompt + response schema |
-| 3 | Temperature 0 and a fixed seed where the provider supports it | Removes the sampling difference between identical runs | evaluator configuration |
+| 2 | Structured output: one score per rubric criterion, each with its evidence | Decomposed judgements agree far more than one holistic number | evaluator prompt + typed JSON reply -- currently one `suggestedVerdict`, not per-criterion scores |
+| 3 | Temperature 0 and a fixed seed where the provider supports it | Removes the sampling difference between identical runs | evaluator configuration -- temperature only, no seed |
 | 4 | Self-consistency for anything the model decides: sample k=3, require agreement, report the spread | Disagreement becomes visible instead of averaged away | evaluator service |
-| 5 | Golden set: reference designs with expected scores and tolerances, run as a regression gate | Catches drift when a prompt or model changes | new `services/ai-evaluator/src/test/resources/golden/` + a test |
-| 6 | Agreement metrics against human labels (exact agreement, Cohen's kappa) | Says whether the judge agrees with people, not just with itself | evaluation report |
+| 5 | Golden set: reference designs with expected scores and tolerances, run as a regression gate | Catches drift when a prompt or model changes | `DeterministicEvaluatorGoldenSetTest`, fixtures built inline with `Summaries` |
+| 6 | Agreement metrics against human labels (exact agreement, Cohen's kappa) | Says whether the judge agrees with people, not just with itself | `AgreementMetrics` utility + CLI; no report wired, no human labels yet |
 | 7 | Store the spread and flag unstable evaluations | A 50/60 split is shown as unstable, not rounded to one number | `evaluations.warnings` |
 | 8 | Anchor the scale: labelled examples per score band and a calibration check against human labels | A 60 means something fixed instead of drifting with the model | golden set + evaluation report |
 
 ## Plan
 
-- **P0** this document.
-- **P1** golden set + regression test: a handful of stored telemetry inputs with
+- **P0** done: this document.
+- **P1** done: golden set + regression test -- a handful of telemetry inputs with
   the deterministic score each must produce, and a tolerance gate.
-- **P2** prompt/model/parameter versioning stored with every evaluation.
-- **P3** per-criterion structured output and self-consistency with a recorded
-  spread.
-- **P4** agreement metrics and an unstable-verdict flag in the UI.
+- **P2** done, partial: prompt/model/parameter versioning stored with every
+  evaluation. The prompt version is a manually bumped string, not a hash of the
+  prompt; the model is stored as `"configured model"` when none is named; there is
+  no seed and no model snapshot pin.
+- **P3** partial: typed structured output (one suggested band, not one score per
+  criterion) and self-consistency with a recorded spread.
+- **P4** partial: agreement metrics exist as an unwired CLI and there are no human
+  labels; the unstable flag is the UI reading the spread's presence.
 
 P1 is the highest value first: it is a test, it runs without a model, and it
 turns "the score changed" into a failing build.
@@ -119,8 +123,46 @@ means the practice was not in the original list and is now #8 in the ranking.
 
 ## Status
 
-P0-P4 are implemented: the plan (this document), the golden set (`4315e14`),
-pinned provenance (`7a23801`), self-consistency with a recorded spread
-(`1ccaad7`) and inter-rater agreement metrics (`370ee62`). The deterministic
-score cannot vary by construction; what remains is labelled human data to check
-the judge against -- none was invented.
+Where each practice stands today. "Partial" names the gap instead of implying
+the practice is finished.
+
+- **Deterministic score: done.** `DeterministicEvaluator` is arithmetic over the
+  summary; the model cannot overrule it, and a golden set pins its numbers.
+- **#1 pin the judge: done, partial.** Every evaluation stores `promptVersion`
+  and `modelParameters` (temperature and maxTokens). The prompt version is a
+  manually bumped configuration value (`EvaluatorProperties.promptVersion`), not
+  a hash of the prompt; there is no seed and no model snapshot; and
+  `SpringAiNarrativeModel.modelName()` records the literal `"configured model"`
+  when no model name is configured, so the stored model is not always a real id.
+- **#2 structured output: partial.** The reply is constrained to typed JSON
+  (`ModelVerdict`: summary, rationale, one `suggestedVerdict`, additional
+  findings, question), which removes the old free-text parsing. But it is one
+  holistic band, not one score per rubric criterion with evidence -- that part is
+  not implemented.
+- **#3 temperature 0 and a seed: not implemented.** The default temperature is
+  0.2 (`EvaluatorProperties.Model.temperature`) and no seed is sent; the call
+  sets temperature and max tokens only. Low temperature reduces sampling
+  variance, it does not remove it.
+- **#4 self-consistency: done.** k=3 by default, sampled in parallel under one
+  timeout, majority kept, ties to the worse band. A spread is recorded whenever
+  the bands differed *or* a sample did not vote, and it carries attempted and
+  failed sample counts so a partial batch is never reported as stable.
+- **#5 golden set: done, with inline fixtures.** The cases live in
+  `DeterministicEvaluatorGoldenSetTest` as `Summaries` builders, not in a
+  `src/test/resources/golden/` directory. Each case pins an exact score with a
+  tolerance field (all 0 today), and a purity test re-analyses each summary.
+- **#6 agreement metrics: partial.** `AgreementMetrics` computes exact agreement
+  and Cohen's kappa and reads an operator-supplied CSV. It is a standalone CLI
+  (`AgreementMetrics.main`) that nothing in the service calls, and no human
+  labels exist in the repository, so the judge has not been checked against
+  people.
+- **#7 store the spread, flag instability: done.** The spread is persisted with
+  the evaluation and exposed by the API view; the run page reads its presence as
+  the unstable badge. There is no separate warning row for instability -- the
+  spread itself is the flag.
+- **#8 anchor and calibrate: not implemented.** There are no labelled examples
+  per band and no calibration curve.
+
+So P0 and P1 are complete, and P2-P4 are partial in the ways above. The
+deterministic score cannot vary by construction; what remains is labelled human
+data to check the judge against -- none was invented.

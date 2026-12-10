@@ -30,8 +30,9 @@ import java.util.Map;
  * before they existed carry neither, and a consumer must still accept those.
  *
  * <p>{@code narrativeSpread} is the model's own disagreement with itself, recorded rather
- * than averaged away. Null whenever the model's verdict was stable (or no model ran), so its
- * presence alone is what the run page reads as "unstable".
+ * than averaged away. Null only when every sample that was attempted voted and they all
+ * voted the same band (or no model ran); present whenever the bands differed or a sample did
+ * not vote, so its presence alone is what the run page reads as "unstable".
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record ArchitectureEvaluationEvent(
@@ -118,15 +119,22 @@ public record ArchitectureEvaluationEvent(
      * into a fact beside the verdict: the majority is kept, and the disagreement is published
      * instead of being rounded into one authoritative number.
      *
-     * <p>Only present when the samples disagreed. Agreement needs no spread, and an absent
-     * value is what a reader (and the run page) treats as stable.
+     * <p>Present when the samples disagreed <em>or</em> when any attempted sample did not
+     * vote. Unanimity among the survivors is not stability if the batch was partial: two
+     * agreeing answers out of three attempts is a different fact from three agreeing ones,
+     * and reporting the first as "no spread" would hide the missing third behind the
+     * agreement of the other two.
      *
-     * @param sampleCount how many samples produced a verdict; a sample that returned none did
-     *                    not vote and is not counted here
-     * @param keptVerdict the majority value, whose narrative was kept
+     * @param sampleCount      how many samples produced a verdict; a sample that returned
+     *                         none did not vote and is not counted here
+     * @param keptVerdict      the majority value, whose narrative was kept
      * @param distinctVerdicts every value seen, once, ordered best to worst
-     * @param minVerdict    the best band any sample gave
-     * @param maxVerdict    the worst band any sample gave
+     * @param minVerdict       the best band any sample gave
+     * @param maxVerdict       the worst band any sample gave
+     * @param attemptedSamples how many samples were launched, whether or not they answered
+     * @param failedSamples    how many did not vote: {@code attemptedSamples - sampleCount},
+     *                         covering a call that errored, timed out or was cancelled, and
+     *                         one that answered without a band
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record NarrativeSpread(
@@ -134,10 +142,30 @@ public record ArchitectureEvaluationEvent(
             String keptVerdict,
             List<String> distinctVerdicts,
             String minVerdict,
-            String maxVerdict) {
+            String maxVerdict,
+            int attemptedSamples,
+            int failedSamples) {
 
         public NarrativeSpread {
             distinctVerdicts = distinctVerdicts == null ? List.of() : List.copyOf(distinctVerdicts);
+            // Messages published before the counts existed carry neither. Every sample that
+            // voted was attempted, so the old five-field shape reads as a complete batch.
+            if (attemptedSamples < sampleCount) {
+                attemptedSamples = sampleCount;
+            }
+            if (failedSamples < 0) {
+                failedSamples = 0;
+            }
+        }
+
+        /** The five-field shape from before the attempted/failed counts: a complete batch. */
+        public NarrativeSpread(int sampleCount,
+                               String keptVerdict,
+                               List<String> distinctVerdicts,
+                               String minVerdict,
+                               String maxVerdict) {
+            this(sampleCount, keptVerdict, distinctVerdicts, minVerdict, maxVerdict,
+                    sampleCount, 0);
         }
     }
 

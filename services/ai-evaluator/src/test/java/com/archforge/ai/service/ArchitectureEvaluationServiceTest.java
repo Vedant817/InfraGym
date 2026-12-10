@@ -393,6 +393,8 @@ class ArchitectureEvaluationServiceTest {
                 ArchitectureEvaluationEvent.NarrativeSpread spread = published.narrativeSpread();
                 softly.assertThat(spread).isNotNull();
                 softly.assertThat(spread.sampleCount()).isEqualTo(3);
+                softly.assertThat(spread.attemptedSamples()).isEqualTo(3);
+                softly.assertThat(spread.failedSamples()).isZero();
                 softly.assertThat(spread.keptVerdict()).isEqualTo("needs work");
                 softly.assertThat(spread.distinctVerdicts())
                         .containsExactly("needs work", "at risk");
@@ -423,12 +425,141 @@ class ArchitectureEvaluationServiceTest {
             ArchitectureEvaluationEvent.NarrativeSpread spread = published.narrativeSpread();
             assertSoftly(softly -> {
                 softly.assertThat(spread.sampleCount()).isEqualTo(2);
+                softly.assertThat(spread.attemptedSamples()).isEqualTo(2);
+                softly.assertThat(spread.failedSamples()).isZero();
                 softly.assertThat(spread.distinctVerdicts())
                         .as("the third sample was never taken")
                         .containsExactly("sound", "at risk");
                 softly.assertThat(spread.keptVerdict())
                         .as("a tie is reported as the worse band, not the friendlier one")
                         .isEqualTo("at risk");
+            });
+        }
+
+        @Test
+        @DisplayName("a failed sample publishes a spread even when the surviving votes agree")
+        void failedSamplePublishesTheSpread() {
+            // Two agreeing answers out of three attempts is not the same fact as three
+            // agreeing answers, and the spread is where the difference is recorded.
+            NarrativeModel flaky = new NarrativeModel() {
+                private final AtomicInteger calls = new AtomicInteger();
+
+                @Override
+                public Narrative narrate(SimulationSummaryEvent s, ArchitectureAnalysis a,
+                                         List<ArchitectureEvaluationEvent.KnowledgeReference> r) {
+                    if (calls.incrementAndGet() == 3) {
+                        throw new IllegalStateException("provider 500 on one draw");
+                    }
+                    return sampled("needs work", "agreed narrative");
+                }
+
+                @Override
+                public String modelName() {
+                    return "flaky";
+                }
+
+                @Override
+                public boolean available() {
+                    return true;
+                }
+            };
+
+            ArchitectureEvaluationEvent published = service(flaky).evaluate(badRun());
+
+            ArchitectureEvaluationEvent.NarrativeSpread spread = published.narrativeSpread();
+            assertSoftly(softly -> {
+                softly.assertThat(spread)
+                        .as("partial votes must never be reported as a stable no-spread")
+                        .isNotNull();
+                softly.assertThat(spread.sampleCount()).isEqualTo(2);
+                softly.assertThat(spread.attemptedSamples()).isEqualTo(3);
+                softly.assertThat(spread.failedSamples()).isEqualTo(1);
+                softly.assertThat(spread.keptVerdict()).isEqualTo("needs work");
+                softly.assertThat(spread.distinctVerdicts()).containsExactly("needs work");
+                softly.assertThat(spread.minVerdict()).isEqualTo("needs work");
+                softly.assertThat(spread.maxVerdict()).isEqualTo("needs work");
+                softly.assertThat(published.summary()).contains("agreed narrative");
+            });
+        }
+
+        @Test
+        @DisplayName("an unknown band does not vote, and is not ranked as the worst one")
+        void unknownBandDoesNotVote() {
+            ArchitectureEvaluationEvent published = service(samplingModel(
+                    sampled("needs work", "one"),
+                    sampled("at risk", "two"),
+                    sampled("excellent", "three"))).evaluate(badRun());
+
+            ArchitectureEvaluationEvent.NarrativeSpread spread = published.narrativeSpread();
+            assertSoftly(softly -> {
+                softly.assertThat(spread).isNotNull();
+                softly.assertThat(spread.distinctVerdicts())
+                        .as("'excellent' is an abstention, not a band below 'not viable'")
+                        .containsExactly("needs work", "at risk");
+                softly.assertThat(spread.maxVerdict())
+                        .as("a made-up band must not become the worst recorded verdict")
+                        .isEqualTo("at risk");
+                softly.assertThat(spread.failedSamples()).isEqualTo(1);
+                softly.assertThat(spread.attemptedSamples()).isEqualTo(3);
+            });
+        }
+
+        @Test
+        @DisplayName("a suggested band is normalised, and one outside the vocabulary is dropped")
+        void suggestedBandIsValidated() {
+            assertSoftly(softly -> {
+                softly.assertThat(sampled("  NEEDS   Work  ", "s").suggestedVerdict())
+                        .isEqualTo("needs work");
+                softly.assertThat(sampled("excellent", "s").suggestedVerdict()).isNull();
+                softly.assertThat(sampled(null, "s").suggestedVerdict()).isNull();
+            });
+        }
+
+        @Test
+        @DisplayName("a timeout keeps the samples that did answer instead of discarding all")
+        void timeoutSalvagesAnsweredSamples() {
+            EvaluatorProperties impatient = new EvaluatorProperties();
+            impatient.setModelTimeoutMillis(500);
+
+            AtomicInteger calls = new AtomicInteger();
+            NarrativeModel slow = new NarrativeModel() {
+                @Override
+                public Narrative narrate(SimulationSummaryEvent s, ArchitectureAnalysis a,
+                                         List<ArchitectureEvaluationEvent.KnowledgeReference> r) {
+                    if (calls.getAndIncrement() == 0) {
+                        return sampled("needs work", "the one that answered");
+                    }
+                    try {
+                        Thread.sleep(30_000);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return Narrative.unavailable("eventually");
+                }
+
+                @Override
+                public String modelName() {
+                    return "slow";
+                }
+
+                @Override
+                public boolean available() {
+                    return true;
+                }
+            };
+
+            ArchitectureEvaluationEvent published = service(slow, impatient).evaluate(badRun());
+
+            ArchitectureEvaluationEvent.NarrativeSpread spread = published.narrativeSpread();
+            assertSoftly(softly -> {
+                softly.assertThat(published.degraded())
+                        .as("a model did answer, so the evaluation keeps its narrative")
+                        .isFalse();
+                softly.assertThat(published.summary()).contains("the one that answered");
+                softly.assertThat(spread).isNotNull();
+                softly.assertThat(spread.sampleCount()).isEqualTo(1);
+                softly.assertThat(spread.attemptedSamples()).isEqualTo(3);
+                softly.assertThat(spread.failedSamples()).isEqualTo(2);
             });
         }
 

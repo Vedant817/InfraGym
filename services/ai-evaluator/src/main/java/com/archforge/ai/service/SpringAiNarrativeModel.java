@@ -121,10 +121,18 @@ public class SpringAiNarrativeModel implements NarrativeModel {
                         modelName());
             }
 
+            String suggestedVerdict = NarrativeModel.normaliseVerdict(verdict.suggestedVerdict());
+            if (verdict.suggestedVerdict() != null && suggestedVerdict == null) {
+                // The model answered outside the vocabulary it was given. That is an
+                // abstention, not a vote at the worst band, so it is dropped here and the
+                // sample is recorded as one that did not vote.
+                log.debug("Model suggested '{}', which is not one of {}; treating it as no vote",
+                        verdict.suggestedVerdict(), NarrativeModel.VERDICT_BANDS);
+            }
             return new Narrative(
                     verdict.summary(),
                     verdict.verdictRationale(),
-                    verdict.suggestedVerdict(),
+                    suggestedVerdict,
                     toFindings(verdict.additionalFindings()),
                     verdict.questionForUser(),
                     elapsedMillis(startedAt),
