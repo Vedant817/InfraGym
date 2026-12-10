@@ -133,4 +133,28 @@ class JwtCodecTest {
                     .isInstanceOf(JwtCodec.InvalidTokenException.class);
         }
     }
+
+    /**
+     * Property: a token is accepted exactly while it is unexpired.
+     *
+     * The boundary is the invariant, not one example: an expiry check that is
+     * off by a unit, or that compares the wrong instant, still passes "an expired
+     * token is rejected". The 30 s clock skew is deliberately avoided here.
+     */
+    @Test
+    void aTokenIsAcceptedExactlyWhileItIsUnexpired() {
+        Instant now = Instant.now();
+        for (int offset : new int[]{-90, -60, 0, 60, 300, 600}) {
+            String token = JwtCodec.issue(new JwtCodec.Claims("solver", "USER", null,
+                    now.minusSeconds(1000), now.plusSeconds(offset)), SECRET);
+            boolean accepted;
+            try {
+                JwtCodec.verify(token, SECRET);
+                accepted = true;
+            } catch (JwtCodec.InvalidTokenException e) {
+                accepted = false;
+            }
+            assertThat(accepted).as("expiry offset %d s", offset).isEqualTo(offset >= 0);
+        }
+    }
 }

@@ -9,7 +9,7 @@ it but the code's intention.
 | --- | --- | --- | --- |
 | 1 | Whatever claims are issued are exactly what a verified token returns | `JwtCodecTest.everyGeneratedClaimSetRoundTrips` | **proven** (50 generated sets) |
 | 2 | Flipping any single bit of any signature byte is rejected | `JwtCodecTest.everySingleByteTamperOfTheSignatureIsRejected` | **proven** (every byte) |
-| 3 | A token signed with another secret, or expired, is rejected | `JwtCodecTest` | example |
+| 3 | A token signed with another secret, or expired, is rejected | `JwtCodecTest` (another secret; generated expiry offsets) | **proven** |
 | 4 | The leaderboard fold never lowers a best score, always counts an attempt, and never moves the first-solve time | `LeaderboardEntryPropertyTest` | **proven** (3000 steps) |
 | 5 | Concurrent compare-and-set writes to one canvas have exactly one winner and a final revision of 2 | `ConditionalTopologyWriteTest.concurrentConditionalWritesHaveExactlyOneWinner` | **proven** against real MongoDB |
 | 6 | A submission's status never moves backwards and a terminal status is final | `SubmissionStatusPropertyTest` | **proven** (50 x 50 generated transitions) |
