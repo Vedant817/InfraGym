@@ -23,6 +23,7 @@ WORKDIR /build
 # real build below copies every module it needs.
 COPY pom.xml ./
 COPY services/contracts/pom.xml services/contracts/
+COPY services/simulation-model/pom.xml services/simulation-model/
 COPY services/messaging/pom.xml services/messaging/
 COPY services/graph-compiler/pom.xml services/graph-compiler/
 COPY services/simulation-engine/pom.xml services/simulation-engine/
@@ -35,6 +36,7 @@ COPY services/api-gateway/pom.xml services/api-gateway/
 RUN mvn -B -q dependency:go-offline -DskipTests || true
 
 COPY services/contracts services/contracts
+COPY services/simulation-model services/simulation-model
 COPY services/messaging services/messaging
 COPY services/${SERVICE} services/${SERVICE}
 
