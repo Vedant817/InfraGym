@@ -138,8 +138,14 @@ class FailureInjectorTest {
                         TestGraphs.edge("lb", "e"), TestGraphs.edge("lb", "f"),
                         TestGraphs.edge("lb", "g"), TestGraphs.edge("lb", "h")));
 
+        // Seeds spread across the long range rather than 1..40: java.util.Random's first
+        // draws for consecutive small seeds are correlated, so a 40-seed window can
+        // miss a target by accident. The property is about seed-driven coverage, not
+        // about which particular seeds a test happened to pick.
+        java.util.Random seedSource = new java.util.Random(20261211L);
         java.util.Set<String> chosen = new java.util.LinkedHashSet<>();
-        for (long seed = 1; seed <= 40; seed++) {
+        for (int i = 0; i < 40; i++) {
+            long seed = seedSource.nextLong();
             chosen.addAll(injector.plan(graph, ScenarioType.REGION_FAILURE, seed, 60).stream()
                     .map(FailureInjector.Failure::nodeId)
                     .toList());

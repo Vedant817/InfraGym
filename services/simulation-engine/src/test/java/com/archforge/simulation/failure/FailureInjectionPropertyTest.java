@@ -85,6 +85,28 @@ class FailureInjectionPropertyTest {
     /** Upper bound from the matrix plan: twenty nodes keeps every type in play. */
     private static final int MAX_NODES = 20;
 
+    /**
+     * The engine's configured node ceiling: {@code max-nodes: ${MAX_NODES:500}} in
+     * {@code application.yml}. The shuffle regression is sized to it because that is
+     * the largest target list a real run can hand the injector.
+     */
+    private static final int CONFIGURED_MAX_NODES = 500;
+
+    /** Ceiling-sized graphs: several shapes, so the shuffle is not guarded by one ordering. */
+    private static final int CEILING_GRAPH_COUNT = 3;
+
+    /**
+     * Seeds per ceiling graph.
+     *
+     * <p>Measured: the broken comparator threw in only a few percent of sorts even at
+     * 500 targets, so a handful of seeds is not a guard -- 100 seeds x 2 plans x 3
+     * graphs is hundreds of sorts, where not throwing once would be the coincidence.
+     */
+    private static final int CEILING_SEEDS = 100;
+
+    /** Chance of a link between consecutive nodes; local edges keep the downstream walk small. */
+    private static final int CEILING_LINK_PERCENT = 30;
+
     /** Edge probability, high enough that most graphs are connected-ish. */
     private static final int EDGE_PERCENT = 30;
 
@@ -173,6 +195,50 @@ class FailureInjectionPropertyTest {
         CompiledGraph monitoringOnly = TestGraphs.graph("Monitoring only",
                 List.of(TestGraphs.monitoring("grafana")), List.of());
         assertThat(injector.plan(monitoringOnly, ScenarioType.DATABASE_OVERLOAD, 3L, TICKS)).isEmpty();
+    }
+
+    /**
+     * The shuffle regression: at the configured 500-node ceiling, planning must not
+     * throw, and must stay both reproducible and seed-driven.
+     *
+     * <p>Selection used to sort targets with a comparator that called
+     * {@code random.nextInt()} on every comparison. A comparator must be consistent
+     * with itself, but TimSort is free to compare the same pair repeatedly, and when
+     * the answers disagree it throws {@code IllegalArgumentException: Comparison
+     * method violates its general contract!} -- measured at 1 in 100 sorts of 40
+     * targets (see {@code docs/BENCHMARKS.md} §11), and still only a few percent at
+     * 500, which is why the guard is hundreds of sorts rather than one lucky case.
+     * The exception escapes {@code plan} and aborts the whole run.
+     *
+     * <p>Every node is a compute target, so the shuffled list is all 500 nodes -- the
+     * largest a real run can produce -- and the plans stay cheap because the edges
+     * are local.
+     *
+     * <p>Same-seed equality alone would also pass for a "shuffle" that returned the
+     * input order, so the test additionally requires the orders to differ across
+     * seeds: randomising which components fail is the feature, determinism is only
+     * the constraint on it.
+     */
+    @Test
+    @DisplayName("500-node plans never throw, and are reproducible per seed but vary across seeds")
+    void ceilingSizedPlansNeverThrow() {
+        Random topologies = new Random(TOPOLOGY_SEED);
+        Set<List<String>> orders = new LinkedHashSet<>();
+        for (int index = 0; index < CEILING_GRAPH_COUNT; index++) {
+            CompiledGraph graph = ceilingGraph(topologies, index);
+            for (long seed = 0; seed < CEILING_SEEDS; seed++) {
+                List<String> first = ids(injector.plan(graph, ScenarioType.SERVICE_FAILURE, seed, TICKS));
+                List<String> again = ids(injector.plan(graph, ScenarioType.SERVICE_FAILURE, seed, TICKS));
+                assertThat(again)
+                        .as("%s, seed %d: the same seed must reproduce the ordered plan",
+                                graph.getName(), seed)
+                        .isEqualTo(first);
+                orders.add(first);
+            }
+        }
+        assertThat(orders)
+                .as("different seeds must be able to select different orders")
+                .hasSizeGreaterThan(1);
     }
 
     // ------------------------------------------------------------------ the property
@@ -362,15 +428,55 @@ class FailureInjectionPropertyTest {
     // ------------------------------------------------------------------ generation
 
     /**
-     * One random topology.
+     * A topology at the engine's configured ceiling whose every node is a compute
+     * target.
+     *
+     * <p>All-service so the shuffle always receives {@link #CONFIGURED_MAX_NODES}
+     * elements: the broken comparator fails only probabilistically, so the guard
+     * wants the longest list every time rather than whatever count a mixed graph
+     * happens to draw for one category.
+     *
+     * <p>Local forward edges only, and ranks declared as the index (a legal order,
+     * since every edge points forward). A dense random graph would make each plan
+     * wander the whole graph for every failure and dominate the test with the
+     * injector's per-node lookups; this test is about the shuffle, and the 1000-graph
+     * corpus above covers shape. Declared ascending ranks also keep the per-target
+     * topological sort linear instead of it becoming the cost.
+     */
+    private CompiledGraph ceilingGraph(Random random, int index) {
+        int nodeCount = CONFIGURED_MAX_NODES;
+        List<CompiledNode> nodes = new ArrayList<>(nodeCount);
+        for (int i = 0; i < nodeCount; i++) {
+            nodes.add(TestGraphs.builder("n" + i, NodeType.SERVICE, i).build());
+        }
+
+        List<CompiledEdge> edges = new ArrayList<>();
+        for (int i = 0; i + 1 < nodeCount; i++) {
+            if (random.nextInt(100) < CEILING_LINK_PERCENT) {
+                edges.add(TestGraphs.edge("n" + i, "n" + (i + 1)));
+            }
+        }
+        return TestGraphs.graphWithDeclaredRanks("ceiling-" + index + "-" + nodeCount + "n", nodes, edges);
+    }
+
+    /**
+     * One random topology of the corpus size: one to {@link #MAX_NODES} nodes at
+     * {@link #EDGE_PERCENT} density.
+     */
+    private CompiledGraph randomGraph(Random random, int index) {
+        int nodeCount = 1 + random.nextInt(MAX_NODES);
+        return randomGraph(random, "random-" + index + "-" + nodeCount + "n", nodeCount, EDGE_PERCENT);
+    }
+
+    /**
+     * One random topology of an explicit size and density.
      *
      * <p>Edges only point from a lower index to a higher one, so the graph is acyclic
      * by construction and the rank the fixture derives is the one a compiler would
      * publish. Duplicate edges are impossible for the same reason (each ordered pair is
      * visited once), which keeps out-degree -- the blast radius -- unambiguous.
      */
-    private CompiledGraph randomGraph(Random random, int index) {
-        int nodeCount = 1 + random.nextInt(MAX_NODES);
+    private CompiledGraph randomGraph(Random random, String name, int nodeCount, int edgePercent) {
         NodeType[] types = NodeType.values();
         List<CompiledNode> nodes = new ArrayList<>(nodeCount);
         for (int i = 0; i < nodeCount; i++) {
@@ -382,12 +488,12 @@ class FailureInjectionPropertyTest {
         List<CompiledEdge> edges = new ArrayList<>();
         for (int from = 0; from < nodeCount; from++) {
             for (int to = from + 1; to < nodeCount; to++) {
-                if (random.nextInt(100) < EDGE_PERCENT) {
+                if (random.nextInt(100) < edgePercent) {
                     edges.add(TestGraphs.edge("n" + from, "n" + to));
                 }
             }
         }
-        return TestGraphs.graph("random-" + index + "-" + nodeCount + "n", nodes, edges);
+        return TestGraphs.graph(name, nodes, edges);
     }
 
     // ------------------------------------------------------------------ reporting

@@ -663,6 +663,46 @@ that fails nothing is a graph of observability nodes alone (nothing a caller
 could observe), and the injector returns an empty plan rather than throwing.
 `FailureInjectorTest.widensWhenNothingMatches` pins the same contract by hand.
 
+**Fix: shuffle instead of sorting by a random key.** Site selection used to order
+the targets with `shuffled.sort(Comparator.comparingInt(target -> random.nextInt()))`.
+A comparator must be a pure function of the elements it compares: TimSort is free
+to compare the same pair repeatedly and relies on the answers agreeing. This one
+consumed the random source, so it answered differently each time the same pair
+came back, and TimSort aborted with:
+
+```text
+java.lang.IllegalArgumentException: Comparison method violates its general contract!
+```
+
+Reproduced on the pre-fix line in 1 of 100 sorts of 40 targets (first at seed 90),
+and reliably in the new 500-target regression test with the old line restored. On
+a large graph the exception escapes `FailureInjector.plan` and aborts the whole
+simulation run.
+
+The line is now `Collections.shuffle(shuffled, random)` (Fisher-Yates): exactly one
+draw per position, uniform over permutations, and still reproducible for a given
+seed because it consumes the same `Random` sequence every time. The permutation for
+a given seed changes -- it has to, the old one was a function of TimSort's
+comparison order -- but the contract does not: same seed, same ordered plan;
+different seeds, different selections.
+
+`FailureInjectionPropertyTest.ceilingSizedPlansNeverThrow` is the regression guard:
+three 500-node graphs (the configured `MAX_NODES`), every node a compute target so
+the shuffle always sees the full 500 elements, 100 seeds each, asserting no throw,
+same-seed plan equality, and that orders differ across seeds. It runs in about 2 s.
+
+One existing test needed its sample fixed, not its property:
+`selectionIsSeedDrivenAndCoversThePopulation` used seeds 1..40, and
+`java.util.Random`'s first draws for consecutive small seeds are correlated enough
+that under Fisher-Yates no permutation put service `f` in the top 3 -- `(5/8)^40`
+would be the probability if those draws were independent. It now draws 40 seeds
+from a seeded `Random` across the long range, which is what "seed-driven coverage"
+actually means.
+
+**Before/after.** Before: the sort could throw (1 in 100 at 40 targets) and did in
+the 500-node guard. After: `./mvnw -pl services/simulation-engine -am test` is
+green, 270 tests, 0 failures.
+
 **Decision: KEEP.** The plan is deterministic and its category, count and
 blast-radius rules hold on every generated topology, so the decision stays as
 the matrix records it. The property test is now the regression guard: a change

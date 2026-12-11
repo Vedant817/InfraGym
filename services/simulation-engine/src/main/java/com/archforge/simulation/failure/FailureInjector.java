@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -35,6 +36,22 @@ import java.util.Set;
  * widens the search rather than silently injecting nothing — a user who picks
  * "database overload" on a graph with no database should be told the graph has no
  * database, not handed a NORMAL run labelled DATABASE_OVERLOAD.
+ *
+ * <h2>Shuffle, never sort by a random key</h2>
+ * Picking the failing subset used to be a sort whose comparator called
+ * {@code random.nextInt()} on every comparison. A comparator must be a pure function
+ * of the two elements it is given: a sort may compare the same pair in either order,
+ * any number of times, and TimSort depends on that to detect runs and merge them. A
+ * comparator that consumes the random source returns a different answer each time it
+ * is asked about the same pair, so it describes no total order at all and TimSort
+ * aborts with {@code IllegalArgumentException: Comparison method violates its general
+ * contract!} — reproduced in 1 of 100 sorts of 40 targets, and still a few percent per
+ * sort at the hundreds of targets a large graph resolves, so a big run that plans many
+ * scenarios will eventually hit it. That exception escapes {@link #plan} and aborts
+ * the whole simulation run. {@link Collections#shuffle(List, Random)} is
+ * the right primitive: Fisher-Yates makes exactly one draw per position, is uniform
+ * over permutations, and stays reproducible for a given seed because it consumes the
+ * same {@code Random} sequence every time.
  */
 @Slf4j
 @Component
@@ -76,9 +93,11 @@ public class FailureInjector {
         count = Math.min(count, targets.size());
 
         // Shuffle a copy so a fraction below 1 picks a random subset, and the choice
-        // depends only on the seed.
+        // depends only on the seed. Fisher-Yates, not sort-by-random-key: a comparator
+        // that draws from the random source is inconsistent with itself and TimSort
+        // throws on it (see the class Javadoc).
         List<Target> shuffled = new ArrayList<>(targets);
-        shuffled.sort(Comparator.comparingInt(target -> random.nextInt()));
+        Collections.shuffle(shuffled, random);
 
         List<Failure> plan = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
