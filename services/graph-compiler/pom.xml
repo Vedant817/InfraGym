@@ -26,6 +26,10 @@
             <groupId>com.archforge</groupId>
             <artifactId>messaging</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.archforge</groupId>
+            <artifactId>simulation-model</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>

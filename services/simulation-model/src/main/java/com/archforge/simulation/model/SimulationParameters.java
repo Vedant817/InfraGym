@@ -1,4 +1,4 @@
-package com.archforge.graphcompiler.enrichment;
+package com.archforge.simulation.model;
 
 import lombok.Builder;
 import lombok.Value;

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.archforge</groupId>
+        <artifactId>archforge</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+        <relativePath>../../pom.xml</relativePath>
+    </parent>
+
+    <artifactId>simulation-model</artifactId>
+    <packaging>jar</packaging>
+
+    <name>simulation-model</name>
+    <description>
+        What a node type can physically do: the per-type capacity, latency,
+        throughput, properties and failure modes that the graph compiler attaches
+        to every canvas node and the simulation engine resolves against. It is a
+        plain library because both sides must read the same numbers: the compiler
+        publishes them, the engine's tests check its capacity model against them,
+        and a copy in either service drifts silently. Keeping it out of
+        graph-compiler matters because that module is a runnable Spring Boot
+        service whose packaged artifact is a repackaged executable jar -- its
+        classes live under BOOT-INF/classes and cannot be imported by another
+        module in the reactor.
+    </description>
+
+    <dependencies>
+        <dependency>
+            <groupId>com.archforge</groupId>
+            <artifactId>contracts</artifactId>
+        </dependency>
+        <!-- The registry is a @Component; every consumer is a Spring Boot service. -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-context</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <skip>true</skip>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

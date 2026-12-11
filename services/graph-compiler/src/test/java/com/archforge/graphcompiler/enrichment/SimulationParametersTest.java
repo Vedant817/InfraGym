@@ -1,6 +1,8 @@
 package com.archforge.graphcompiler.enrichment;
 
 import com.archforge.contracts.canvas.NodeType;
+import com.archforge.simulation.model.SimulationParameterRegistry;
+import com.archforge.simulation.model.SimulationParameters;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

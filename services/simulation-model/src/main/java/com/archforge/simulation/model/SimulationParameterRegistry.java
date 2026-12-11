@@ -1,4 +1,4 @@
-package com.archforge.graphcompiler.enrichment;
+package com.archforge.simulation.model;
 
 import com.archforge.contracts.canvas.NodeType;
 import org.springframework.stereotype.Component;

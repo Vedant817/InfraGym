@@ -3,6 +3,8 @@ package com.archforge.graphcompiler.enrichment;
 import com.archforge.contracts.canvas.CanvasNode;
 import com.archforge.contracts.canvas.NodeType;
 import com.archforge.graphcompiler.compiler.InternalGraph;
+import com.archforge.simulation.model.SimulationParameterRegistry;
+import com.archforge.simulation.model.SimulationParameters;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;

@@ -2,8 +2,8 @@ package com.archforge.simulation.engine;
 
 import com.archforge.contracts.canvas.NodeType;
 import com.archforge.contracts.graph.CompiledNode;
-import com.archforge.graphcompiler.enrichment.SimulationParameterRegistry;
-import com.archforge.graphcompiler.enrichment.SimulationParameters;
+import com.archforge.simulation.model.SimulationParameterRegistry;
+import com.archforge.simulation.model.SimulationParameters;
 import com.archforge.simulation.support.TestGraphs;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;

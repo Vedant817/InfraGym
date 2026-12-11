@@ -1268,8 +1268,10 @@ Reproduce with:
 latency profile, throughput and properties exactly as the compiler publishes
 them -- resolves it with the production `NodeCharacteristics.of`, and compares
 the answer with a hand-written table. The registry is read through a
-test-scoped dependency on `graph-compiler`, so a registry change fails in the
-module that consumes it instead of drifting from a hand-copied fixture.
+test-scoped dependency on the shared `simulation-model` library -- the same
+plain jar the compiler uses, not the compiler's runnable executable jar -- so a
+registry change fails in the module that consumes it instead of drifting from a
+hand-copied fixture.
 
 The expected table is the entry's hand computation: the first of `RATE_KEYS`
 present in either map, capped for storage at `iops / 1` (one IOPS per small

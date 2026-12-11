@@ -79,16 +79,17 @@
             <scope>test</scope>
         </dependency>
         <!--
-          Test-only: NodeCharacteristicsTest reads the graph compiler's published
-          defaults from the real SimulationParameterRegistry, so a registry change
-          fails in the module that consumes it instead of drifting from a
-          hand-copied fixture. There is no runtime dependency (the engine never
-          imports the compiler), and the reactor builds the compiler first.
+          Test-only: NodeCharacteristicsTest reads the compiler's published defaults
+          from the real SimulationParameterRegistry, so a registry change fails in the
+          module that consumes it instead of drifting from a hand-copied fixture. This
+          is the shared plain-jar library, not graph-compiler: that module is a runnable
+          Spring Boot service, and in the reactor its artifact is the repackaged
+          executable jar (classes under BOOT-INF/classes), which cannot be imported on
+          a test classpath.
         -->
         <dependency>
             <groupId>com.archforge</groupId>
-            <artifactId>graph-compiler</artifactId>
-            <version>${project.version}</version>
+            <artifactId>simulation-model</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

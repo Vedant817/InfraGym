@@ -9,10 +9,10 @@ import com.archforge.contracts.graph.CompiledNode;
 import com.archforge.graphcompiler.enrichment.GraphEnrichmentPipeline;
 import com.archforge.graphcompiler.enrichment.GraphMetadataGenerator;
 import com.archforge.graphcompiler.enrichment.NodeEnricher;
-import com.archforge.graphcompiler.enrichment.SimulationParameterRegistry;
-import com.archforge.graphcompiler.enrichment.SimulationParameters;
 import com.archforge.graphcompiler.exception.CompilationException;
 import com.archforge.graphcompiler.support.TestTopologies;
+import com.archforge.simulation.model.SimulationParameterRegistry;
+import com.archforge.simulation.model.SimulationParameters;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
