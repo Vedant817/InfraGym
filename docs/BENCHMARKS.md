@@ -1560,3 +1560,57 @@ from the last window, a roll-up that drops or duplicates a sample, a window
 projection that publishes a rate's P99, or a warning that stops flipping at the
 one-request boundary fails it.
 
+## 24. Rubric model: malformed JSON refused by name, legal rubrics round-tripped
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/design-service -am \
+  -Dtest=RubricModelBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`RubricModelBenchmarkTest` drives the production `RubricCriterion` on the path a
+rubric actually takes: `parseList` (what reads stored JSON) followed by
+`validate` (what a proposal applies before storing). The malformed corpus has one
+shape per rule the model enforces -- a blank key, a missing kind, a METRIC
+without its metric or operator, a COMPONENT or REDUNDANCY without a node type, a
+redundancy threshold of zero, a zero and a negative weight, a null array
+element, an unknown kind and operator, a non-array, truncated JSON, a weight of
+the wrong JSON type and a duplicate key. For each row the test requires that
+nothing is accepted, that the failure is an `IllegalArgumentException` (the
+documented named error, never an NPE), and that the message contains the
+offending entry -- its key, or its `[index]` when the failure is Jackson's
+enum/type error -- and the problem it states.
+
+The legal half generates 250 seeded rubrics across all four kinds with weights
+up to `Integer.MAX_VALUE`, negative and fractional thresholds, missing titles
+and mixed-case node types, writes each through Jackson, reads it back, and
+compares with `validate` of the original, then validates a second time.
+
+| malformed shapes | refused | accepted | named, before | named, after | wrong failure type |
+| --: | --: | --: | --: | --: | --: |
+| 16 | 16 | 0 | 15 | 16 | 0 |
+
+| generated rubrics | criteria | storage round-trip mismatches | revalidation mismatches |
+| --: | --: | --: | --: |
+| 250 | 1 169 | 0 | 0 |
+
+**Reading.** Every malformed shape was already refused, and all but one named the
+entry. The exception was a null array element: Jackson deserialises it to a null
+element, `List.of` then throws a `NullPointerException` whose message is "null",
+and the catch-all wraps that into "Rubric is not a valid JSON array of criteria:
+null" -- a refusal an operator cannot act on. `parseList` now refuses null
+elements with their index before `List.of`, so the message is "Rubric entry 0 is
+null; every criterion needs a key and a kind". Everything else held without a
+change: the constructor rules name the key, Jackson's enum and type errors carry
+the entry index in their reference chain, and a duplicate key is named by
+`validate`. The weight-overflow half of this entry's plan is not repeated: it is
+already proven over generated weight pairs by
+`ProblemScorerTest.arbitrarilyLargeWeightsAlwaysProduceTheWeightedShare`
+(invariant #12 in `docs/INVARIANTS.md`).
+
+**Decision: KEEP.** Refusal is complete and now uniformly actionable, and legal
+rubrics cross storage unchanged; validation stays with the type. The test is the
+regression guard: a malformed shape that starts being accepted, a refusal that
+stops naming its entry, or a legal rubric that changes across the round trip
+fails it.

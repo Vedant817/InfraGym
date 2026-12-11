@@ -655,8 +655,20 @@ certain of are marked **(verify)**; no URLs were invented.
   time; property-test that arbitrary positive weights cannot overflow the sum
   (`ProblemScorerTest` already proves this for 50 generated pairs). Criterion:
   no malformed rubric is accepted.
-- **Decision: KEEP** -- validation lives with the type and the overflow case is
-  already proven.
+- **Decision: KEEP** -- benchmarked (`RubricModelBenchmarkTest`; full table in
+  `docs/BENCHMARKS.md` 24). All 16 malformed shapes are refused -- a blank key, a
+  missing kind, a METRIC without metric or operator, a COMPONENT/REDUNDANCY
+  without node type, a zero redundancy threshold, zero and negative weights, a
+  null element, unknown enums, a non-array, truncated JSON, a wrong-typed weight
+  and a duplicate key -- and none is accepted. Fifteen already named the
+  offending entry; the sixteenth, a null array element, surfaced as
+  "Rubric is not a valid JSON array of criteria: null" because an NPE from
+  `List.of` was wrapped by the catch-all, so `parseList` now refuses null elements
+  with their index. 250 seeded legal rubrics (1 169 criteria, weights up to
+  `Integer.MAX_VALUE`, every kind) survive the Jackson round trip and revalidate
+  idempotently, 0 mismatches. The weight-sum overflow is already proven by
+  `ProblemScorerTest` over generated pairs (invariant #12), so it was not redone.
+  Validation lives with the type and is now measured as complete.
 
 ### 6.2 Rubric scoring
 - **Where:** `services/design-service` -- `ProblemScorer`, `ProblemScore`,

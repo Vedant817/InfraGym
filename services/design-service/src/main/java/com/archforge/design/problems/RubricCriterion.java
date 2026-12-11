@@ -81,6 +81,16 @@ public record RubricCriterion(
         }
         try {
             RubricCriterion[] parsed = mapper.readValue(json, RubricCriterion[].class);
+            // A null element deserialises happily and would then fail inside List.of with a
+            // bare NullPointerException, whose message ("null") names neither the entry nor
+            // the problem. Refusing it here keeps the error actionable: the index is the
+            // only identity a null element has.
+            for (int i = 0; i < parsed.length; i++) {
+                if (parsed[i] == null) {
+                    throw new IllegalArgumentException("Rubric entry " + i
+                            + " is null; every criterion needs a key and a kind");
+                }
+            }
             return List.of(parsed);
         } catch (IllegalArgumentException e) {
             throw e;
