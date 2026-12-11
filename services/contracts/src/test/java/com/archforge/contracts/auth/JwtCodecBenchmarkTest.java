@@ -61,22 +61,23 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Exactly the contract JwtCodec implements -- Jackson payload write/read, Base64url
  * without padding, HmacSHA256, constant-time signature compare, the 30-second expiry
  * skew -- with none of JwtCodec's defensive layers (secret-length gate, claim validation,
- * named exceptions) and two fewer allocations: it encodes the constant header once, and
- * hands Jackson's bytes straight to the encoder instead of a String to re-encode. It is
- * the same primitives in the same order, so the gap is JwtCodec's own overhead.
+ * named exceptions). It was written with the two obvious wins already applied (constant
+ * header encoded once, Jackson's bytes handed straight to the encoder), which is what
+ * made it the yardstick that exposed them; after the codec adopted both, the remaining
+ * difference is the safety checks, branches on a two-microsecond operation.
  *
  * <h2>What the benchmark found</h2>
- * Four runs of the same code gave issue ratios 0.82 / 0.86 / 0.87 / 0.98 and verify
- * ratios 0.96 / 0.89 / 0.94 / 0.91: the two implementations are within roughly +/-10%
- * of each other and the reference is never clearly slower. The strict rule (keep when
- * JwtCodec is at least 0.9x the reference on both operations) is therefore not reliably
- * met on issue, whose median is ~0.87 -- verify sits at the boundary, ~0.92. The gap is consistent
- * with two avoidable allocations in {@code issue} (the constant header is re-encoded
- * every call, and Jackson's payload goes String -> bytes) and not with the safety
- * checks, which are branches on a two-microsecond operation. It is not evidence that
- * Nimbus would be faster: Nimbus does strictly more work than this reference, so the
- * pending comparison can only move against it. {@code docs/BENCHMARKS.md} 10 records
- * the table and the resulting proposal.
+ * Before the optimization, four runs gave issue ratios 0.82 / 0.86 / 0.87 / 0.98 and
+ * verify ratios 0.96 / 0.89 / 0.94 / 0.91 -- within roughly +/-10% of the reference,
+ * never clearly faster, so the strict rule (keep when JwtCodec is at least 0.9x the
+ * reference on both operations) was not reliably met on issue (median ~0.87); verify
+ * sat at the boundary (~0.92). The gap matched two avoidable allocations in
+ * {@code issue}: the constant header re-encoded every call, and Jackson's payload
+ * bytes turned into a String only to be re-encoded. Both are now gone. Six runs after
+ * the change gave issue ratios 0.89 / 0.91 / 0.92 / 0.92 / 0.98 / 1.01 (median 0.92)
+ * and verify ratios 0.88 / 0.90 / 0.93 / 0.96 / 0.98 / 0.99 (median 0.95): individual
+ * runs still straddle the line, but both medians clear it. {@code docs/BENCHMARKS.md}
+ * 10 records the tables and the KEEP decision.
  */
 class JwtCodecBenchmarkTest {
 

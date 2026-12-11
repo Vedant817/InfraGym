@@ -8,6 +8,7 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -37,6 +38,20 @@ public final class JwtCodec {
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
     private static final String ALGORITHM = "HmacSHA256";
+
+    /**
+     * The token header, already Base64url-encoded.
+     *
+     * <p>Every token this class issues carries the same header, so encoding it on each
+     * call only repeated work: the benchmark in {@code JwtCodecBenchmarkTest} showed
+     * the re-encoding as one of the two allocations that kept issue below the plain
+     * reference codec ({@code docs/BENCHMARKS.md} 10). Kept as bytes because the
+     * signing input is assembled as bytes -- the MAC hashes bytes, not a String.
+     */
+    private static final byte[] HEADER =
+            ENCODER.encode("{\"alg\":\"HS256\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
+
+    private static final byte DOT = '.';
 
     private JwtCodec() {
     }
@@ -78,10 +93,19 @@ public final class JwtCodec {
         payload.put("iat", issuedAt.getEpochSecond());
         payload.put("exp", expiresAt.getEpochSecond());
 
-        String header = encode("{\"alg\":\"HS256\",\"typ\":\"JWT\"}");
-        String body = encode(write(payload));
-        String signingInput = header + "." + body;
-        return signingInput + "." + encode(sign(signingInput, secret));
+        // The token is assembled as bytes end to end: Jackson writes the payload as
+        // bytes, Base64url consumes and produces bytes, and the MAC hashes bytes. A
+        // String in between only forced a decode/re-encode of the same data, which is
+        // the second allocation the benchmark attributed to issue.
+        byte[] body = ENCODER.encode(writeBytes(payload));
+        byte[] signingInput = concat(HEADER, DOT, body);
+        byte[] signature = ENCODER.encode(sign(signingInput, secret));
+        // signingInput already is header "." body, so appending "." signature
+        // completes the token without rebuilding the prefix.
+        byte[] token = Arrays.copyOf(signingInput, signingInput.length + 1 + signature.length);
+        token[signingInput.length] = DOT;
+        System.arraycopy(signature, 0, token, signingInput.length + 1, signature.length);
+        return new String(token, StandardCharsets.US_ASCII);
     }
 
     /**
@@ -98,7 +122,7 @@ public final class JwtCodec {
         if (parts.length != 3) {
             throw new InvalidTokenException("A token has three dot-separated parts");
         }
-        byte[] expected = sign(parts[0] + "." + parts[1], secret);
+        byte[] expected = sign(parts[0], parts[1], secret);
         byte[] actual;
         try {
             actual = DECODER.decode(parts[2]);
@@ -134,14 +158,38 @@ public final class JwtCodec {
                 Instant.ofEpochSecond(payload.path("iat").asLong(0)), expiresAt);
     }
 
-    private static byte[] sign(String input, String secret) {
+    private static byte[] sign(byte[] input, String secret) {
         try {
-            Mac mac = Mac.getInstance(ALGORITHM);
-            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), ALGORITHM));
-            return mac.doFinal(input.getBytes(StandardCharsets.UTF_8));
+            Mac mac = mac(secret);
+            return mac.doFinal(input);
         } catch (Exception e) {
             throw new IllegalStateException("HS256 is not available in this JVM", e);
         }
+    }
+
+    /**
+     * Verifies over the two received segments without joining them first.
+     *
+     * <p>HMAC hashes the concatenation of what is fed to it, so header, dot and payload
+     * in order are byte-identical to hashing {@code header + "." + payload} -- but this
+     * skips building that joined String (and its byte array) on every verify.
+     */
+    private static byte[] sign(String first, String second, String secret) {
+        try {
+            Mac mac = mac(secret);
+            mac.update(first.getBytes(StandardCharsets.UTF_8));
+            mac.update(DOT);
+            mac.update(second.getBytes(StandardCharsets.UTF_8));
+            return mac.doFinal();
+        } catch (Exception e) {
+            throw new IllegalStateException("HS256 is not available in this JVM", e);
+        }
+    }
+
+    private static Mac mac(String secret) throws Exception {
+        Mac mac = Mac.getInstance(ALGORITHM);
+        mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), ALGORITHM));
+        return mac;
     }
 
     private static void requireSecret(String secret) {
@@ -151,17 +199,17 @@ public final class JwtCodec {
         }
     }
 
-    private static String encode(String value) {
-        return ENCODER.encodeToString(value.getBytes(StandardCharsets.UTF_8));
+    /** Joins {@code prefix}, one separator byte and {@code suffix} into one array. */
+    private static byte[] concat(byte[] prefix, byte separator, byte[] suffix) {
+        byte[] joined = Arrays.copyOf(prefix, prefix.length + 1 + suffix.length);
+        joined[prefix.length] = separator;
+        System.arraycopy(suffix, 0, joined, prefix.length + 1, suffix.length);
+        return joined;
     }
 
-    private static String encode(byte[] value) {
-        return ENCODER.encodeToString(value);
-    }
-
-    private static String write(Object value) {
+    private static byte[] writeBytes(Object value) {
         try {
-            return MAPPER.writeValueAsString(value);
+            return MAPPER.writeValueAsBytes(value);
         } catch (Exception e) {
             throw new IllegalStateException("Claims could not be serialized", e);
         }

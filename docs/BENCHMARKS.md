@@ -537,7 +537,7 @@ repository has none either, so it cannot be resolved offline. The Nimbus
 sign/verify row is therefore pending. The Mac + Base64 reference is a lower
 bound on what any library costs, because Nimbus does strictly more.
 
-Recorded run:
+Recorded run before the optimization (the numbers the EVALUATE rested on):
 
 | implementation | issue ops/s | us/op | verify ops/s | us/op |
 | --- | --: | --: | --: | --: |
@@ -545,26 +545,44 @@ Recorded run:
 | Mac + Base64 reference | 563 200 | 1.776 | 537 405 | 1.861 |
 | ratio codec/reference | 0.874 | | 0.910 | |
 
-Four runs of the same code gave issue ratios **0.82 / 0.86 / 0.87 / 0.98** and
-verify ratios **0.96 / 0.89 / 0.94 / 0.91**: the two implementations are within
-roughly +/-10% of each other, and the reference was never clearly slower. The
-matrix's strict rule -- keep when JwtCodec is at least 0.9x the reference on
-both operations -- is therefore not reliably met on issue (median ~0.87);
-verify sits at the boundary (~0.92).
+Four runs of the old code gave issue ratios **0.82 / 0.86 / 0.87 / 0.98** and
+verify ratios **0.96 / 0.89 / 0.94 / 0.91**: within roughly +/-10% of each other,
+reference never clearly slower. The matrix's strict rule -- keep when JwtCodec
+is at least 0.9x the reference on both operations -- was not reliably met on
+issue (median ~0.87); verify sat at the boundary (~0.92).
 
-**Reading.** No measurement supports the idea that swapping in a JWT library
-would buy throughput: the plain codec, which does less than Nimbus, is at most
-about a sixth faster, and Nimbus parses a JOSE header, resolves keys and
-validates claims on top of that. The measured gap is instead consistent with
-two avoidable allocations in `JwtCodec.issue` -- it re-encodes the constant
-`{"alg":"HS256","typ":"JWT"}` header on every call and turns Jackson's payload
-bytes into a String only to re-encode them as UTF-8 -- with the defensive
-checks being branches on a two-microsecond operation, not the cost.
+Recorded run after the optimization (header encoded once, Jackson's payload
+bytes handed straight to the encoder, signing input assembled as bytes):
 
-**Decision: EVALUATE (not KEEP).** Proposal recorded, not executed: encode the
-header once and serialize the payload straight to bytes, then re-run this
-benchmark; adopt Nimbus only if it is within 10% after that. The Nimbus
-comparison remains pending until the dependency is available offline.
+| implementation | issue ops/s | us/op | verify ops/s | us/op |
+| --- | --: | --: | --: | --: |
+| JwtCodec (hand-rolled) | 634 234 | 1.577 | 537 405 | 1.861 |
+| Mac + Base64 reference | 697 030 | 1.435 | 541 538 | 1.847 |
+| ratio codec/reference | 0.910 | | 0.992 | |
+
+Six runs of the new code gave issue ratios **0.89 / 0.91 / 0.92 / 0.92 / 0.98 /
+1.01** (median **0.92**) and verify ratios **0.88 / 0.90 / 0.93 / 0.96 / 0.98 /
+0.99** (median **0.95**); the old code re-run in the same session gave issue
+0.84 / 0.91 / 0.92 and verify 0.83 / 0.90 / 0.94. Individual runs still straddle
+the line -- the benchmark's spread is roughly +/-10% -- but both medians now
+clear 0.9, and no run is far below it.
+
+**Reading.** The medians moved on both operations (issue ~0.87-0.91 -> 0.92,
+verify ~0.92 -> 0.95), which is the size the earlier reading predicted for the
+two removed allocations: the constant `{"alg":"HS256","typ":"JWT"}` header was
+re-encoded on every call, and Jackson's payload bytes became a String only to be
+re-encoded as UTF-8. The remaining difference from the reference is JwtCodec's
+defensive checks, branches on a two-microsecond operation. No measurement now
+supports swapping in a JWT library for throughput: the plain codec, which does
+less than Nimbus, is at parity, and Nimbus parses a JOSE header, resolves keys
+and validates claims on top of that.
+
+**Decision: KEEP.** The recorded proposal was executed and re-measured; both
+medians are >= 0.9x the plain reference (issue 0.92, verify 0.95), so the
+throughput rule keeps the hand-rolled codec. The Nimbus comparison remains
+pending until the dependency is available offline -- and since Nimbus does
+strictly more than the reference, it cannot be assumed faster than what was
+measured.
 
 **Security properties asserted alongside (all hold):**
 

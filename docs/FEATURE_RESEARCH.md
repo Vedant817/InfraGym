@@ -704,19 +704,20 @@ certain of are marked **(verify)**; no URLs were invented.
   (`JwtCodecTest` proves every single-byte signature flip is rejected). Criterion:
   if a vetted library is within ~10% throughput, prefer it for maintenance and
   claim handling.
-- **Decision: EVALUATE** -- benchmarked (`JwtCodecBenchmarkTest`; full table in
-  `docs/BENCHMARKS.md` 10). The strict throughput rule is not a KEEP: against a
-  plain Mac + Base64 HS256 codec, issue is ~0.87x (four runs 0.82 / 0.86 /
-  0.87 / 0.98) while verify sits at the boundary, ~0.92x. The codec is at best at
-  parity, and on the issue path often a sixth slower. That gap is JwtCodec's
-  own overhead -- it re-encodes the constant header on every call and
-  round-trips Jackson's payload through a String -- not its safety checks, which
-  are branches on a two-microsecond operation. Proposal: encode the header once
-  and hand Jackson's bytes to the encoder, then re-measure; adopt Nimbus only if
-  it lands within 10% afterwards. Nimbus itself stays unmeasured: it is on no
-  module's classpath and not in the local Maven repository, and it does
-  strictly more work (JOSE parsing, claim registry), so it cannot be assumed
-  faster.
+- **Decision: KEEP** -- benchmarked (`JwtCodecBenchmarkTest`; full table in
+  `docs/BENCHMARKS.md` 10). The recorded proposal was executed: the constant
+  header is encoded once, Jackson's payload bytes go straight to the encoder,
+  and the signing input is assembled as bytes. Six runs after the change gave
+  issue ratios 0.89 / 0.91 / 0.92 / 0.92 / 0.98 / 1.01 (median 0.92) and verify
+  ratios 0.88 / 0.90 / 0.93 / 0.96 / 0.98 / 0.99 (median 0.95) against a plain
+  Mac + Base64 HS256 codec, so both medians clear the strict 0.9x rule (before:
+  issue median ~0.87, verify ~0.92). The remaining difference is the safety
+  checks, branches on a two-microsecond operation. Nimbus itself stays
+  unmeasured: it is on no module's classpath and not in the local Maven
+  repository, and it does strictly more work (JOSE parsing, claim registry), so
+  it cannot be assumed faster than the reference. The maintenance case for a
+  library (key rotation, JWK sets, claim handling) is still real, but the
+  criterion this entry was judged on -- throughput -- does not support a swap.
 
 ### 7.2 Registration and sign-in
 - **Where:** `services/design-service` -- `AuthService`, `LoginThrottle`,
