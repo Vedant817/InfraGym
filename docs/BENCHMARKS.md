@@ -709,4 +709,59 @@ the matrix records it. The property test is now the regression guard: a change
 to selection, rounding or propagation fails with the graph's node types and
 edges in the message.
 
+## 12. Canvas convergence: two-client edit sequences against the revision CAS
+
+Reproduce with (a MongoDB URI reuses the running fleet; without it the test
+starts an isolated Testcontainers MongoDB, as the existing CAS test does):
+
+```bash
+./mvnw -pl services/design-service -am \
+  -Dtest=CanvasConvergencePropertyTest -Dsurefire.failIfNoSpecifiedTests=false \
+  -Darchforge.test.mongo-uri='mongodb://archforge:archforge@localhost:17017/archforge?authSource=admin' \
+  -Duser.timezone=UTC test
+```
+
+`CanvasConvergencePropertyTest` runs 1 000 randomised sequences of two clients
+editing one canvas through the real `CanvasRepository.compareAndSetRevision`
+(`findAndModify` with the revision in its query). Each sequence is 4-12
+operations: a client edits and autosaves, retries whatever it still holds, or
+reloads the stored document; a refused save is immediately retried after a
+reload, which is the documented client recovery. After every operation the test
+checks that an accepted write advanced the revision by exactly one and stored
+exactly the writer's document, and that a refused write was a real revision
+mismatch with the stored document unchanged. At the end it checks revision =
+1 + accepted writes and document = last accepted write. Seed 20261211, so a
+failure reproduces the same sequence.
+
+| sequences | ops per sequence | accepted writes | refused writes | reload + retry recoveries | divergent final states | lost updates |
+| --: | --: | --: | --: | --: | --: | --: |
+| 1 000 | 4-12 | 6 707 | 2 713 | 2 713 | 0 | 0 |
+
+The same numbers came from a run against the fleet MongoDB over the Docker
+network and from the host run above (18.07 s): the sequence is seeded and the
+CAS is deterministic.
+
+**Reading.** The design is last-writer-wins with an explicit conflict, not a
+CRDT, and "convergent" here means the persisted document is always exactly one
+client's last accepted write: never a merge of two, never a silently
+overwritten newer one. That held in all 1 000 sequences. The 2 713 refusals were
+all real conflicts -- the stored revision differed from the one the write was
+based on, the document still equalled the previous accepted write -- and every
+one of them was recovered by reloading and retrying. The WebSocket session in
+`services/canvas-session` is a broadcast cache with a cooperative lock, so a
+client that ignores the lock can still display a stale or foreign frame, but it
+cannot persist over somebody else's revision: the CAS refuses the write. A
+CRDT would merge both edits instead of refusing one; that is a different
+product decision (both edits survive, with merge semantics to define), not a
+correctness fix for this contract. Multi-process atomicity of the same CAS is
+pinned separately by
+`ConditionalTopologyWriteTest.concurrentConditionalWritesHaveExactlyOneWinner`.
+
+**Decision: KEEP.** Zero divergent final states over 1 000 two-client
+sequences: last-writer-wins with explicit conflict converges on the persisted
+document, and the refusal plus reload is the recovery path the API already
+documents. The property test is the regression guard -- dropping the revision
+predicate, returning a stale post-image or merging two documents fails it at
+the operation that caused it.
+
 

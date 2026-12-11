@@ -71,8 +71,15 @@ certain of are marked **(verify)**; no URLs were invented.
   with no interleaved corruption, measured over 1 000 randomised edit sequences.
   Criterion: zero divergent final states; if divergence appears, CRDT is a
   correctness fix, not an optimisation.
-- **Decision: EVALUATE** -- the lock makes it safe only while every client obeys
-  it, and a CRDT removes that assumption.
+- **Decision: KEEP** -- measured (`CanvasConvergencePropertyTest`,
+  `BENCHMARKS.md` §12): 1 000 randomised two-client sequences through the real
+  revision CAS produced zero divergent or lost final states. Every refused
+  write was a real revision conflict with the stored document unchanged, and
+  every reload-and-retry succeeded. The session broadcast is best-effort, but
+  it is not the authority: the persisted document only changes through the CAS,
+  so a client that ignores the lock loses its write instead of corrupting the
+  canvas. A CRDT would merge both edits -- a different product decision, not a
+  correctness fix for this contract.
 
 ---
 
