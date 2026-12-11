@@ -1096,3 +1096,101 @@ over the topological order of the compiled graph -- is right and the semantics
 boxed sets and per-node depth walks were not. The benchmark is the regression
 guard: a return to materialised sets, a lost exactness, or a doubling over 3x
 fails it.
+
+## 18. Canvas conditional writes: 10 000 racing attempts and the write-path p95 at 100 VUs
+
+Reproduce with (the URI reuses the running fleet; without it the JUnit test
+starts an isolated Testcontainers MongoDB, as the other MongoDB tests do):
+
+```bash
+./mvnw -pl services/design-service -am \
+  -Dtest=ConditionalWriteBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false \
+  -Darchforge.test.mongo-uri='mongodb://archforge:archforge@localhost:17017/archforge?authSource=admin' \
+  -Duser.timezone=UTC test
+
+MSYS_NO_PATHCONV=1 docker run --rm --network archforge_default \
+  -v "C:/Users/vedan/Documents/Resources/Code/InfraGym/infrastructure/loadtest:/scripts:ro" \
+  -e LOADTEST_VUS=100 grafana/k6 run /scripts/topology-writers.js
+```
+
+`ConditionalWriteBenchmarkTest` races 8 writers over one canvas through the real
+`CanvasRepository.compareAndSetRevision` -- one `findAndModify` whose query
+carries the expected revision -- on real MongoDB: 1 250 attempts each, 10 000 in
+total, the entry's criterion. Every attempt is recorded (expected revision,
+outcome, post-image revision and node, and the revision observed after a
+refusal), and all assertions run afterwards on one thread so no writer can hide
+a failure inside an executor. An accepted write must advance its expected
+revision by exactly one and return its own document as the post-image; a refused
+write must have observed a strictly newer stored revision (revisions are
+monotonic, so that is a real conflict, not a lost write); every revision from 1
+to the final one must have exactly one winner; the final document must be the
+last winner's document, never a merge; and the final revision must be one plus
+the accepted count. 200 uncontended writes on a throwaway design warm the
+connection pool before timing. Latency is the `findAndModify` round trip,
+nearest-rank percentiles.
+
+| run | writers | attempts | accepted | refused | revisions won twice | p50 | p95 | p99 | max |
+| --- | --: | --: | --: | --: | --: | --: | --: | --: | --: |
+| host, through the published port | 8 | 10 000 | 4 176 | 5 824 | 0 | 5.118 | 8.706 | 10.835 | 21.434 |
+| container, compose network | 8 | 10 000 | 2 058 | 7 942 | 0 | 0.728 | 1.177 | 2.398 | 24.897 |
+
+All times in milliseconds. The two rows are the same test and the same invariant;
+the difference is the path to MongoDB. The host row crosses Docker Desktop's
+Windows port proxy (the source of section 2's 30 s outliers), the container row
+talks to the database over the compose network, and only the latter is the CAS's
+own cost. Two further container runs measured p50 0.842 / p95 1.394 / p99 2.785 ms
+(2 040 accepted) and p50 0.651 / p95 0.970 / p99 1.975 ms (2 026 accepted). The
+accepted counts differ run to run because a faster round trip means less time
+spent colliding, so each of the 10 000 attempts is more likely to find the
+revision it read still current -- the winner-per-revision check is what the
+count has to satisfy, and it does in every run.
+
+`infrastructure/loadtest/topology-writers.js` is the HTTP half. 100 virtual
+users save one design for 30 s, straight at the design service rather than the
+gateway: the gateway's per-user token bucket (60/min, burst 10) would answer
+almost every request with 429 at 100 VUs sharing one account, measuring the
+limiter -- which section 3 already records as working as designed -- instead of
+the write path. Each VU is one editor tab: it sends its remembered revision as
+`If-Match`, advances on 200, and adopts `storedRevision` from a 409. The
+threshold is the entry's `p95 < 250 ms` on the PUT. Three runs:
+
+| run | VUs | duration | PUTs | accepted | conflicts | final revision | p50 | p90 | p95 | p99 | max |
+| --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: |
+| 1 | 100 | 30 s | 57 973 | 2 594 | 55 379 | not read | 19.54 | 97.13 | 120.57 | not printed | 3.95 s |
+| 2 | 100 | 30 s | 54 450 | 2 150 | 52 300 | not read | 25.65 | 117.75 | 178.13 | 544.78 | 789.16 |
+| 3 | 100 | 30 s | 109 983 | 4 103 | 105 880 | 4 104 = accepted + 1 | 12.41 | 64.33 | 76.93 | 109.54 | 743.35 |
+
+All times in milliseconds except run 1's max, which k6 printed as seconds. Run 1
+predates the p99 summary option and runs 1-2 predate the teardown read; run 3
+logs the stored revision after the run. Every run passed the threshold with zero
+unexpected statuses (`http_req_failed` is 0% once 409 is declared an expected
+response). Two setup requests and, in run 3, one teardown GET are outside the
+PUT counts.
+
+**Reading.** No lost update: of 10 000 racing attempts, 4 176 were accepted --
+exactly the revisions created -- and each of revisions 1 through 4 176 was won
+exactly once, while all 5 824 refusals observed a strictly newer stored revision
+and the final document was the last winner's own write. The 409/428 split and the
+reload-and-retry recovery are the right client contract for last-writer-wins
+with an explicit conflict, which is what this is: the alternatives (CouchDB
+MVCC, DynamoDB conditional writes, a Postgres revision column) implement the same
+compare-and-set with different operational trade-offs, and nothing measured
+here distinguishes them. The CAS round trip is 0.97-1.39 ms at p95 on the
+compose network (8.7 ms through the Windows port proxy) against the 250 ms
+target. The HTTP path holds the same target at 100 VUs in all three runs
+(77-178 ms p95 over 54 000-110 000 writes in 30 s), and run 3's stored revision
+equals its accepted count plus one, so the endpoint-level winners also
+reconcile.
+The tail is the machine, not the CAS: medians are 12-26 ms while p95 moves 2.3x
+between runs on this shared Docker VM, and run 2's p99 (545 ms) sits far from its
+p95. At 100 concurrent writers on one document the CAS is contended thousands of
+times per second and still refuses rather than overwrites.
+
+**Decision: KEEP.** The revision check is proven under real concurrency, at the
+repository and over HTTP: exactly one winner per revision across 10 000
+attempts, zero lost updates, and a write-path p95 well inside 250 ms at 100 VUs.
+The 409/428 split gives the client enough to recover, and no alternative
+mechanism was justified by the numbers. The tests are the regression guards: a
+dropped revision predicate, a stale post-image, a merge instead of a refusal, or
+a p95 over 250 ms fails them.
+

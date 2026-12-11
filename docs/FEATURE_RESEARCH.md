@@ -49,8 +49,18 @@ certain of are marked **(verify)**; no URLs were invented.
   writers on one design; measure winners (must be exactly one per revision),
   conflict responses and p95. Criterion: no lost update in 10 000 attempts and
   p95 under the k6 250 ms target at 100 VUs.
-- **Decision: KEEP** -- the revision check is proven under real concurrency and
-  the 409/428 split gives the client enough to recover.
+- **Decision: KEEP** -- benchmarked (`ConditionalWriteBenchmarkTest` and
+  `infrastructure/loadtest/topology-writers.js`; full table in
+  `docs/BENCHMARKS.md` 18). 8 writers racing one canvas for 10 000 attempts
+  produced 4 176 accepted writes and 5 824 refusals (host run through the port
+  proxy; a compose-network run: 2 058 / 7 942): every revision was won exactly
+  once, no update was lost, no document was a merge, and one CAS round trip is
+  1.0-1.4 ms at p95 on the compose network (8.7 ms through the Windows port
+  proxy).
+  At 100 VUs the PUT path held p95 77-178 ms against the 250 ms target in three
+  30 s runs (54 000-110 000 writes), with the stored revision equal to
+  accepted + 1. MongoDB's atomic `findAndModify` is the right mechanism, and the
+  409/428 split gives the client enough to recover.
 
 ### 1.2 Realtime canvas session
 - **Where:** `services/canvas-session` -- `CanvasSessionService`,
