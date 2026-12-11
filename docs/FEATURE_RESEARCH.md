@@ -441,9 +441,19 @@ certain of are marked **(verify)**; no URLs were invented.
   (samples/s) and memory against the framework alternative only if scale demands
   it. Criterion: identical window contents under bounded reordering and no
   uncounted late sample.
-- **Decision: KEEP** -- the ordering semantics are the product's correctness
-  requirements, and the current fold states them explicitly; a framework would
-  re-express the same rules less transparently.
+- **Decision: KEEP** -- benchmarked (`TickWindowAggregationBenchmarkTest`; full
+  table in `docs/BENCHMARKS.md` 22). At the engine's maximum shape (270 000
+  samples, 4 500 series, 27 000 windows) the in-order replay matches a plain
+  `tick / windowSize` oracle window for window, and a bounded skew of up to 25
+  ticks per series -- the strongest reorder the one-partition guarantee still
+  allows -- reproduces every window and roll-up field for field, with zero late
+  samples. When order is deliberately broken every refused sample is counted: a
+  reversed series accepts 10 and records 50 late, and three full shuffles each
+  account for all 270 000 samples (about 54.5k accepted + 215.3k late). The fold
+  sustains about half a million samples/s against the under-8k/s a maximum-shape
+  run emits over the ~35 s pipeline, so there is no scale pressure to justify a
+  stream framework; a framework would re-express the same ordering rules less
+  transparently.
 
 ### 4.2 Percentile computation
 - **Where:** `services/telemetry-aggregator` -- `SampleWindow`;

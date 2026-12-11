@@ -1407,3 +1407,78 @@ sample cap, queues at K = workers, or scales worse than the shared-publication
 envelope (3.0x p95) fails it, and the bisect fails if the simulator itself stops
 scaling.
 
+## 22. Telemetry aggregation: replay equivalence under bounded skew and exact refusal accounting
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/telemetry-aggregator -am \
+  -Dtest=TickWindowAggregationBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`TickWindowAggregationBenchmarkTest` generates one run at the engine's documented
+maximum shape -- 500 components x 9 metrics x 60 ticks = **270 000 samples**, one
+per (component, metric, tick), seeded (20261211) with values shaped like the
+engine's own (latency in milliseconds, fractions in [0, 1], rates, queue depths)
+-- because no recorded telemetry capture exists in the repository and the plan's
+replay needs a run, not bytes. Windows are the production 10-tick ones, so the run
+is 4 500 series x 6 windows = **27 000 windows**. The in-order replay is first
+checked against an oracle that groups the corpus by `tick / 10` in a plain map --
+an implementation independent of `TickWindow` -- on the window key set, count,
+min, max and p50/p95/p99. A bounded-skew shuffle then delays each series by a
+constant 0..25 ticks (2.5 windows) and stable-sorts by the delayed tick; the test
+asserts per-series tick order is still ascending -- the only property the
+one-partition guarantee provides -- while the cross-series interleaving is fully
+disturbed (a positional shuffle bound small enough to preserve per-series order
+would be under one tick, since two samples of a series are 4 500 apart). Every
+window and every roll-up is then compared field by
+field: count, retained count, truncation, min, max, sum, avg, first/last tick and
+p50/p95/p99/stdDev. The sum is compared exactly because per-series order -- the
+order values are added in -- is unchanged. Throughput is the best of three
+replays after warmup of the fold alone.
+
+| replay | samples | windows | late | non-finite | window mismatches | roll-up mismatches | samples/s |
+| --- | --: | --: | --: | --: | --: | --: | --: |
+| in order | 270 000 | 27 000 | 0 | 0 | oracle: 0 | -- | 576 579 |
+| bounded skew, 25 ticks | 270 000 | 27 000 | 0 | 0 | 0 | 0 | 476 047 |
+
+Repeated runs land between 522k and 622k samples/s in order and between 450k
+and 499k under skew: run-to-run noise on the shared machine, same conclusion.
+Refusal accounting, where "offered" is every sample fed in and "accounted" is
+accepted + late + non-finite:
+
+| delivery | offered | accepted | late | non-finite | accounted |
+| --- | --: | --: | --: | --: | --: |
+| one series reversed | 60 | 10 | 50 | 0 | 60 |
+| full shuffle, seed 20261211 | 270 000 | 54 708 | 215 292 | 0 | 270 000 |
+| full shuffle, seed 20261212 | 270 000 | 54 472 | 215 528 | 0 | 270 000 |
+| full shuffle, seed 20261213 | 270 000 | 54 828 | 215 172 | 0 | 270 000 |
+| two non-finite values injected | 1 002 | 1 000 | 0 | 2 | 1 002 |
+
+**Reading.** The fold is a function of per-series order, not of global
+interleaving: with every series drifting up to 2.5 windows apart, all 27 000
+windows and all 4 500 roll-ups are identical field for field, and no sample is
+refused. The in-order windows are exactly the corpus grouped by tick division, so
+the equivalence is not two copies of one mistake. When order is deliberately
+broken nothing vanishes silently: the reversed series accepts exactly its final
+window (10) and records the other 50 as late, and each full shuffle accounts for
+all 270 000 samples as roughly 54.5k accepted into windows plus 215.3k counted
+late -- the accepted ones are those that happened to arrive before their window
+closed, and the counter carries the rest. Non-finite values land in their own
+bucket and never reach a window. Throughput is half a million samples/s
+(450-622k across repeated runs) while a maximum-shape run emits 270 000 samples
+over the ~35 s pipeline (section 3), under 8 000 samples/s, so the plan's "measure
+the framework alternative only if scale demands it" is answered: it does not.
+Windows are compared keyed by (component, metric, window) rather than as a list,
+because the order across series is arrival order, which reordering legitimately
+changes; the criterion is about contents.
+
+**Decision: KEEP.** The ordering semantics are the product's correctness
+requirements and the fold states them explicitly: per-series order decides every
+window, out-of-order delivery is counted rather than absorbed, and the maximum
+shape is folded about 60x faster than it is emitted. A Kafka Streams or
+Flink version would re-express the same rules behind a watermark model that this
+pipeline's shared partition and restarted tick clocks do not fit. The test is the
+regression guard: a window closed on the wrong high-water mark, a reorder that
+changes a published field, or a refusal that stops being counted fails it.
+
