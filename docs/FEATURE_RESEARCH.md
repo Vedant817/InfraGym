@@ -719,8 +719,20 @@ certain of are marked **(verify)**; no URLs were invented.
   concurrent publish-vs-save test against the locked row (the open item
   `docs/INVARIANTS.md` #13). Criterion: no illegal transition, no stale overwrite
   under concurrency.
-- **Decision: KEEP** -- the state guard is proven; the concurrent path is the
-  only unfinished test.
+- **Decision: KEEP** -- benchmarked (`ProblemStateMachineBenchmarkTest`; full
+  table in `docs/BENCHMARKS.md` 26). All 25 (status, action) pairs match the
+  documented lifecycle: 11 legal with their side effects (publish stamps the
+  time and notes, a resubmission clears stale rejection notes, a rewrite changes
+  only an editable brief), 14 refused with `IllegalStateException` and the
+  entity untouched. Archive is legal from every status, deliberately. In 40
+  save-vs-submit-and-publish races through the real service the published row
+  survived every round (26 saves committed first and were published, 14 were
+  refused with 409, zero stale overwrites; a repeat split 2/38, so the split is
+  scheduling, not the invariant). The gated test then proves the mechanism: a
+  save blocked on the held row lock re-reads `PUBLISHED` and refuses after the
+  release -- with `findByIdForUpdate` swapped for `findById` it succeeds and
+  overwrites the published row, so the lock is what the invariant rests on.
+  Invariant #13 is now proven on the concurrent path, not just the state guard.
 
 ### 6.4 Catalog search and tag filtering
 - **Where:** `services/design-service` -- `ProblemRepository.search`,

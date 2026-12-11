@@ -1693,3 +1693,45 @@ contract fix, not a tuned value. The test is the regression guard: a scorer
 rule that stops composing, a catalog rubric that drifts from its hand
 reference, a required criterion that stops vetoing, or a fallback that reports
 a zero for an unmeasured evaluator fails it.
+
+## 26. Problem state machine: every transition pair, and the publish-vs-save race the row lock settles
+
+Reproduce with (a Postgres URI reuses the running server; without it the test starts an isolated Testcontainers Postgres, as the other Postgres tests do):
+
+```bash
+./mvnw -pl services/design-service -am \
+  -Dtest=ProblemStateMachineBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`ProblemStateMachineBenchmarkTest` measures the two halves of invariant #13 -- the status guard and the row lock that makes the guard read the current row.
+
+The **matrix** drives `ProblemEntity` through all 25 (status, action) pairs: five statuses reached through the legal path (`DRAFT`, `IN_REVIEW`, `PUBLISHED`, `REJECTED`, `ARCHIVED`) and five actions (`submitForReview`, `publish`, `reject`, `archive`, `rewrite`). The expected legality is written out in the test from the lifecycle, not asked from the entity (a reference calling `isEditable()` would agree with the code even when both were wrong). A legal action must land in the expected status and write the expected side effects -- a rewrite changes the title, a publish sets `publishedAt` and the notes, a reject sets the notes, a resubmission clears stale rejection notes. A refused action must throw `IllegalStateException` and leave the status, the brief, the notes and the timestamp untouched.
+
+| status | submit | publish | reject | archive | rewrite |
+| --- | :--: | :--: | :--: | :--: | :--: |
+| DRAFT | legal | refused | refused | legal | legal |
+| IN_REVIEW | refused | legal | legal | legal | refused |
+| PUBLISHED | refused | refused | refused | legal | refused |
+| REJECTED | legal | refused | refused | legal | legal |
+| ARCHIVED | refused | refused | refused | legal | refused |
+
+| pairs | legal | refused | wrong status after a legal action | illegal action that changed state | wrong exception type |
+| --: | --: | --: | --: | --: | --: |
+| 25 | 11 | 14 | 0 | 0 | 0 |
+
+Archive is the one action legal from every status (withdraw a draft, a proposal or a live problem) and it is idempotent from `ARCHIVED`; that is the recorded contract, not an oversight. The status predicates are checked over all five values too (`isPublic` only for `PUBLISHED`, `isEditable` only for `DRAFT`/`REJECTED`).
+
+The **race** creates 40 drafts and, per round, releases one save (`ProblemService.update`) and one submit-and-publish (`submitForReview` then `review(APPROVE)` by a different account) on one barrier, on real transactions through the production service and the production `findByIdForUpdate`. "Accepted" means the save won the lock and committed before the publish, so its brief is the one published; "refused" means the save saw a non-editable status and got 409. The assertion is the same in both orders: the stored row is still `PUBLISHED`, and a refused save left no trace.
+
+| run | race rounds | save accepted before publish | save refused (409) | stale overwrites | publish failures |
+| --- | --: | --: | --: | --: | --: |
+| focused | 40 | 26 | 14 | 0 | 0 |
+| full module suite | 40 | 2 | 38 | 0 | 0 |
+
+The split moves with thread scheduling -- 26/14 in one run, 2/38 in the next -- which is why the invariant, not the split, is what the test asserts: both orders occur, and neither can lose the published row.
+
+The **gated** test makes the lock's role deterministic instead of racy. One transaction locks the row with `findByIdForUpdate`, publishes it and holds the lock; a save is started and cannot finish while the lock is held; when the lock is released the save must re-read `PUBLISHED` and refuse with 409, and the stored row must still be `PUBLISHED` with the publisher's title. As a check that the proof is not vacuous, the same test was run with `findByIdForUpdate` temporarily replaced by `findById`: it fails, because the save succeeds instead of refusing -- it read the pre-publish snapshot -- which is exactly the stale overwrite the invariant forbids. The shipped code passes.
+
+**Reading.** The state machine is exactly the documented lifecycle on every pair, and the concurrent path -- the one docs/INVARIANTS.md #13 recorded as untested -- now holds under both orders of a real race and under a held lock. No transition was changed: the only production code involved is the existing guard and the existing pessimistic lock, and the mutation run shows the lock is what the proof rests on rather than luck.
+
+**Decision: KEEP.** The five-state enum with guards on the entity and `findByIdForUpdate` on every state-changing read is the right mechanism, and no alternative was adopted. The test is the regression guard: a pair that becomes legal in the wrong state, a refusal that mutates the entity, a save that clobbers a published row, or a lock that stops being taken fails it.
