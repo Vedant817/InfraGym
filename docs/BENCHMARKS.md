@@ -1735,3 +1735,73 @@ The **gated** test makes the lock's role deterministic instead of racy. One tran
 **Reading.** The state machine is exactly the documented lifecycle on every pair, and the concurrent path -- the one docs/INVARIANTS.md #13 recorded as untested -- now holds under both orders of a real race and under a held lock. No transition was changed: the only production code involved is the existing guard and the existing pessimistic lock, and the mutation run shows the lock is what the proof rests on rather than luck.
 
 **Decision: KEEP.** The five-state enum with guards on the entity and `findByIdForUpdate` on every state-changing read is the right mechanism, and no alternative was adopted. The test is the regression guard: a pair that becomes legal in the wrong state, a refusal that mutates the entity, a save that clobbers a published row, or a lock that stops being taken fails it.
+
+## 27. Streak calculation: ten thousand generated day sets against a calendar walk, and both sides of a DST transition
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/design-service -am \
+  -Dtest=StreakCalculationBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`StreakCalculationBenchmarkTest` drives the production `StreakCalculator` over
+10 000 seeded day lists (seed 20261211) rotating through nine shapes: empty; the
+today/yesterday edge, including a day in the future; a scattered +/-120-day
+window; a solved run with one to three duplicate entries per day; activity
+around New Year; the days around 2028's leap day; a 40-day window at 50%
+density; three days repeated 5-20 times; and a set with null elements. Each set
+is compared with a brute-force reference that walks the calendar day by day
+from the first to the last active day and counts runs -- the slowest honest
+reading of the same rules, not a share of the production sort-and-gaps logic.
+All three answers (current, longest, distinct active days) are compared per
+set, plus the invariant `current <= longest <= activeDays` (and both zero
+exactly when nothing is active). "Offered" counts every entry the calculator
+was given, duplicates and nulls included; "distinct" is what the reference
+counts as active days.
+
+| shape | sets | offered | distinct | current mismatches | longest mismatches | activeDays mismatches | invariant violations |
+| --- | --: | --: | --: | --: | --: | --: | --: |
+| empty | 1 112 | 0 | 0 | 0 | 0 | 0 | 0 |
+| today/yesterday edge | 1 111 | 2 379 | 2 379 | 0 | 0 | 0 | 0 |
+| scattered window | 1 111 | 16 333 | 15 754 | 0 | 0 | 0 | 0 |
+| run with duplicates | 1 111 | 12 302 | 6 142 | 0 | 0 | 0 | 0 |
+| New Year | 1 111 | 8 334 | 6 781 | 0 | 0 | 0 | 0 |
+| leap day | 1 111 | 2 304 | 1 802 | 0 | 0 | 0 | 0 |
+| dense window | 1 111 | 22 377 | 22 377 | 0 | 0 | 0 | 0 |
+| duplicate-heavy | 1 111 | 41 499 | 2 879 | 0 | 0 | 0 | 0 |
+| with nulls | 1 111 | 4 912 | 2 545 | 0 | 0 | 0 | 0 |
+| **total** | **10 000** | **110 440** | **60 659** | **0** | **0** | **0** | **0** |
+
+The timezone half derives the dates from instants instead of handing the
+calculator hand-written days: one run each evening at 23:30 local, on the
+transition day and the two days before it, mapped to `LocalDate` in UTC and in
+Europe/Berlin, for both 2026 transitions. The Berlin day is asserted to be 23 h
+(spring forward) or 25 h (fall back), so the table is not testing ordinary
+days. "Today" is the last run's date; "blank today" asks the same days with
+today + 1 (nothing happened today); "two days later" is today + 2.
+
+| zone | transition | day length | current with today | current with today blank | current two days later |
+| --- | --- | --: | --: | --: | --: |
+| UTC | 2026-03-29 | 24 h | 3 | 3 | 0 |
+| Europe/Berlin | 2026-03-29 | 23 h | 3 | 3 | 0 |
+| UTC | 2026-10-25 | 24 h | 3 | 3 | 0 |
+| Europe/Berlin | 2026-10-25 | 25 h | 3 | 3 | 0 |
+
+**Reading.** Every generated set matches the calendar walk: 10 000 sets,
+110 440 offered entries and 60 659 distinct days with zero mismatches in any of
+the three answers and no invariant violation, so duplicates are counted once,
+nulls are ignored, a future day extends the longest run without being counted
+as current, and the year and leap-day boundaries are consecutive days like any
+other. The DST table is the same result read the other way: across a 23-hour
+and a 25-hour day, the same evening runs give a three-day streak in UTC and in
+the zone that observes the transition, the yesterday rule reads the same with
+today blank, and a whole blank day breaks it in both. The calculator never sees
+an elapsed time, only calendar dates -- the 23/25-hour day lives entirely in
+the caller's timestamp-to-date mapping, which is why the two zones agree.
+
+**Decision: KEEP.** The algorithm is right once the timezone input is fixed,
+and nothing was changed: the benchmark is the timezone boundary test. The test
+is the regression guard: a current streak that ignores the yesterday rule, a
+duplicate counted twice, a future day taken as current, a leap day treated as
+a gap, or a DST day breaking a run fails it with the shape and the set.

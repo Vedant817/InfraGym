@@ -609,7 +609,9 @@ certain of are marked **(verify)**; no URLs were invented.
   are ordinal (adjacent-band disagreements currently count as full
   disagreements).
 - **Decision: EVALUATE** -- the metric is right but unweighted and unwired; the
-  cheapest improvement is quadratic-weighted kappa plus a labelled set.
+  cheapest improvement is quadratic-weighted kappa plus a labelled set. Not
+  executed: the calibration needs human labels, and its arithmetic half is
+  already measured in `docs/BENCHMARKS.md` 6.
 
 ### 5.4 Knowledge retrieval (RAG)
 - **Where:** `services/ai-evaluator` -- `KnowledgeRetriever`; Spring AI
@@ -633,7 +635,8 @@ certain of are marked **(verify)**; no URLs were invented.
   not merely because retrieval runs.
 - **Decision: EVALUATE** -- disabled by default is correct until there is
   evidence that references improve the narrative; the failure reporting is
-  already right.
+  already right. Not executed: blocked on an embedding model and a labelled
+  retrieval set, neither of which exists here.
 
 ---
 
@@ -786,7 +789,8 @@ certain of are marked **(verify)**; no URLs were invented.
   no duplicate rows after concurrent double-saves. Criterion: p95 under 250 ms
   and exactly one row per pair.
 - **Decision: KEEP** -- correct by primary key and too small to optimise before
-  it is measured.
+  it is measured. Not executed: its benchmark is a k6 mix against the live
+  stack.
 
 ### 6.6 Discussions
 - **Where:** `services/design-service` -- `DiscussionService`,
@@ -804,7 +808,8 @@ certain of are marked **(verify)**; no URLs were invented.
   and N+1 queries (assert a fixed query count per page). Criterion: p95 under
   250 ms and constant queries per request.
 - **Decision: KEEP** -- flat posts are proportionate today; threading would be an
-  EVALUATE only with real usage data.
+  EVALUATE only with real usage data. Not executed: its benchmark is k6 against
+  the live stack.
 
 ### 6.7 Leaderboard folding and profile
 - **Where:** `services/design-service` -- `ProblemProgressService`
@@ -828,7 +833,8 @@ certain of are marked **(verify)**; no URLs were invented.
   leaderboard endpoint from `benchmark.py`. Criterion: zero lost updates and
   p95 under 250 ms.
 - **Decision: KEEP** -- the fold's invariants are property-proven and the read
-  path is a single index.
+  path is a single index. Not executed: the soak half could run as a JUnit test,
+  but its p95 half needs the live stack.
 
 ### 6.8 Streak calculation
 - **Where:** `services/design-service` -- `StreakCalculator`; frontend
@@ -848,8 +854,17 @@ certain of are marked **(verify)**; no URLs were invented.
   month/year boundaries; assert the today-vs-yesterday rule at both sides of a
   DST transition (the function takes `LocalDate`, so the caller's zone decides --
   test the UTC and a local zone).
-- **Decision: KEEP** -- the algorithm is trivially correct once timezone input is
-  fixed; the benchmark is the timezone boundary test.
+- **Decision: KEEP** -- benchmarked (`StreakCalculationBenchmarkTest`; full table
+  in `docs/BENCHMARKS.md` 27). 10 000 generated day sets across nine shapes
+  (empty, the today/yesterday edge, a scattered window with future days, a run
+  with duplicates, New Year, a leap day, a dense window, duplicate-heavy, null
+  elements) match a day-by-day calendar walk exactly -- 110 440 offered entries,
+  60 659 distinct days, zero mismatches of current, longest or activeDays, and
+  no streak-invariant violation. Around both Europe/Berlin DST transitions (23 h
+  and 25 h days) the same evening runs give streak 3 in UTC and in Berlin, the
+  yesterday rule reads 3 with today blank, and a whole blank day gives 0, in
+  both zones. The algorithm is right once timezone input is fixed; the benchmark
+  is the timezone boundary test.
 
 ---
 
