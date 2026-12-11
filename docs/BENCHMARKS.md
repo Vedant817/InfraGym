@@ -765,3 +765,78 @@ predicate, returning a stale post-image or merging two documents fails it at
 the operation that caused it.
 
 
+
+## 13. Workload generation: every scenario against its declared extreme, integral and hold
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/simulation-engine -am \
+  -Dtest=WorkloadProfileTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`WorkloadProfileTest` now holds the scenario contract over every
+`ScenarioType` at durations 10, 60 and 600 s and at tick lengths 1 s (the
+engine default) and 0.5 s. Four parameterized tests per scenario:
+
+- **Declared extreme.** The profile's extreme is the peak for a burst, the
+  trough for a collapse, and the peak for a scenario declared at 1.0, and it
+  must equal `ScenarioType.getExtremeLoadMultiplier()` times the graph's own
+  nominal rate (100 rps for the deep-chain fixture). The sampled extreme is
+  allowed one ramp tick of slack, because a ramp reaches its end value only at
+  the instant the phase ends and a run reads the rate once per tick; the
+  steepest ramp per tick is derived from the phases.
+- **Band.** Every sampled multiplier stays in
+  `[0, max(declared, 1.0)]` -- a collapse legitimately starts at baseline on
+  its way down, so its bound cannot be the trough alone.
+- **Integral.** The area under the phase list (trapezoids for ramps,
+  rectangles for holds) equals the sum of per-tick arrivals. For the
+  tick-average arrivals (a linear phase's exact mean) this holds directly; for
+  the engine's left-endpoint sampling it holds after the exact half-tick-per-
+  ramp correction, derived in the test.
+- **Hold.** A trailing flat phase holds its target throughout, and every
+  profile holds its last rate past the end (`multiplierAt(end + 10 000)`), which
+  matters for the failure shapes: their profile is 60 s, so a 600 s run is
+  540 s of hold.
+
+There is no seed to vary: the generator draws nothing random. Determinism is
+therefore asserted as input determinism -- the same scenario and duration give
+an equal profile -- and the shape is also asserted identical across two graphs
+of different nominal capacity (single service 1 000 rps vs deep chain 100 rps),
+which is the multiplier design's core claim.
+
+Table at duration 60 s (every shape spans exactly 60 s there), nominal
+100 rps, so counts are in requests. "Observed" is the peak, or the trough for
+the collapse. "Half-tick term" is `tick/2 * sum(end - start)` over ramp phases.
+
+| scenario | declared | observed extreme | integrated | summed, 1 s left | half-tick term | hold |
+| --- | --: | --: | --: | --: | --: | --- |
+| normal | 1.0 | 1.0 | 4 775.0 | 4 755.0 | 20.0 | ok |
+| traffic_spike | 5.0 | 5.0 | 11 225.0 | 11 190.0 | 35.0 | ok |
+| flash_sale | 10.0 | 10.0 | 17 300.0 | 17 260.0 | 40.0 | ok |
+| traffic_drop | 0.1 | 0.1 (trough) | 3 825.0 | 3 815.0 | 10.0 | ok |
+| service_failure | 1.0 | 1.0 | 5 350.0 | 5 335.0 | 15.0 | ok |
+| database_overload | 3.0 | 3.0 | 10 350.0 | 10 340.0 | 10.0 | ok |
+| cache_failure | 1.0 | 1.0 | 5 350.0 | 5 335.0 | 15.0 | ok |
+| kafka_consumer_failure | 1.0 | 1.0 | 5 350.0 | 5 335.0 | 15.0 | ok |
+| network_degradation | 1.0 | 1.0 | 5 350.0 | 5 335.0 | 15.0 | ok |
+| region_failure | 1.0 | 1.0 | 5 850.0 | 5 840.0 | 10.0 | ok |
+
+**Reading.** Zero violations across 10 scenarios x 3 durations x 2 tick
+lengths: every scenario reaches exactly its declared extreme and never
+overshoots it, every profile holds where it says it holds, and the integrated
+count matches the summed arrivals with a worst residual of 3e-12 requests
+against a 1e-6 tolerance. The one expectation that had to be corrected is the
+naive `sum(arrivals) == integral`: a left Riemann sum of a ramp is short by
+exactly half a tick's rise per ramp (the engine samples at tick starts), so the
+test asserts the exact correction instead of bending a profile to make the
+bare equality pass. The observed extremes also show why the warmup is excluded
+from the reported peak/trough: a run always opens by ramping up from a fraction
+of capacity (0.2-0.8x here), so a raw minimum cannot tell a deliberate 0.1x
+collapse from that ramp -- `traffic_drop`'s reported trough is its real
+collapse, not its warmup.
+
+**Decision: KEEP.** All ten declared profiles match their declarations, so no
+profile was changed. The property test is now the regression guard: a wrong
+phase level, a ramp read backwards, a boundary that double-counts, or a
+past-the-end drop to zero each fails it with the scenario and duration named.

@@ -269,8 +269,18 @@ certain of are marked **(verify)**; no URLs were invented.
   are monotone where intended, offered load integrates to the expected request
   count, and past-the-end holds the last rate. Criterion: all 10 scenarios match
   their declaration and no profile drops to zero at the end unless declared.
-- **Decision: KEEP** -- declarative scenarios next to the enum values are the
-  right shape; the benchmark is a regression guard on profile arithmetic.
+- **Decision: KEEP** -- benchmarked (`WorkloadProfileTest`; full table in
+  `docs/BENCHMARKS.md` 13). At 10/60/600 s and 1 s/0.5 s ticks, all ten
+  scenarios reach exactly the extreme they declare (peak for a burst, trough
+  for a collapse, baseline for a 1.0 scenario), never leave
+  `[0, max(declared, 1)] x baseline`, integrate to the declared request count
+  within 3e-12, and hold their last rate past the end -- 540 s of hold for a
+  600 s failure run, whose profile is 60 s. Zero violations, so no profile
+  changed. One expectation was corrected: a bare `sum(arrivals) == integral`
+  cannot hold for a ramp, because the engine samples at tick starts; the test
+  records the exact half-tick-per-ramp term instead of bending a shape to fit
+  it. Declarative scenarios next to the enum values are the right shape, and
+  the property test is now the regression guard on profile arithmetic.
 
 ### 3.4 Failure injection
 - **Where:** `services/simulation-engine` -- `FailureInjector`.
