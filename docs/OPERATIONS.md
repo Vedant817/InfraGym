@@ -121,6 +121,42 @@ call by 5-6x, and gzip cuts the catalog payload from 4564 to 1482 bytes.
 Restore order: infrastructure, PostgreSQL and MongoDB, then services. Replays
 are safe -- every projection is an idempotent upsert keyed by the producer's id.
 
+## Recovering canvas documents
+
+There are two copies of a design's topology, and only one of them is live:
+
+- MongoDB `archforge.canvas_documents` (design service) is the source of truth
+  the app reads and writes: `_id = designId`, plus `designId`, `userId`,
+  `topology`, `revision`, `createdAt`, `updatedAt`. PostgreSQL `designs` is only
+  metadata; a design whose canvas document is missing returns 404 from
+  `GET /api/v1/designs/{id}`.
+- PostgreSQL `submissions.topology` is a frozen JSONB snapshot taken at
+  submission time, with `design_id` and `user_id`. It is never edited, so it is
+  the rebuild source after a canvas loss.
+
+If `canvas_documents` is lost but PostgreSQL is intact, rebuild only the
+missing documents from each design's latest submission:
+
+```sql
+WITH latest AS (
+  SELECT DISTINCT ON (design_id) design_id, topology
+  FROM submissions ORDER BY design_id, submitted_at DESC
+)
+SELECT d.id, d.user_id, l.topology
+FROM designs d JOIN latest l ON l.design_id = d.id;
+```
+
+Insert with `insertOne`, one document per design, after confirming it is absent
+(`findOne({_id: designId})`); never upsert or `$set` over an existing `_id`.
+Store `topology` as `{version: "1.0", nodes: <submission nodes>, edges:
+<submission edges>}` (a submission carries no `version`), `revision: 1`, and
+`createdAt`/`updatedAt` now. Designs with no submission cannot be rebuilt --
+list their ids and leave them alone.
+
+Verify by opening a restored design: `GET /api/v1/designs/{id}` with Basic auth
+must return 200 with a topology, not 404. The `designId`/`userId` indexes are
+recreated when the design service next starts (`auto-index-creation: true`).
+
 ## Failure handling
 
 - At-least-once is assumed everywhere: lifecycle events are keyed by producer id,
