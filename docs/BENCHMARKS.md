@@ -1254,3 +1254,74 @@ different design. The benchmark is the regression guard: a type without
 capacity or latency, an override that stops being routed, or a p99 over 20 ms
 fails it.
 
+## 20. Capacity and service-time model: every registry type resolved without a silent default
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/simulation-engine -am \
+  -Dtest=NodeCharacteristicsTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`NodeCharacteristicsTest.RegistryTable` builds one `CompiledNode` per
+`NodeType` from the production `SimulationParameterRegistry` -- capacity,
+latency profile, throughput and properties exactly as the compiler publishes
+them -- resolves it with the production `NodeCharacteristics.of`, and compares
+the answer with a hand-written table. The registry is read through a
+test-scoped dependency on `graph-compiler`, so a registry change fails in the
+module that consumes it instead of drifting from a hand-copied fixture.
+
+The expected table is the entry's hand computation: the first of `RATE_KEYS`
+present in either map, capped for storage at `iops / 1` (one IOPS per small
+read), or derived from `throughputMbps` when no rate key exists, floored at
+1 rps; the service time is the first of the type's own `latencyKeys`, floored
+at 1 ms. It is an exhaustive switch over `NodeType`, so a new type does not
+compile until its row is derived. Per type the test asserts that both figures
+are *declared* (the flags, not just the values), that rate and service time
+equal the hand computation, that the service time came from the type's own key
+list, and that a declared concurrency cap can never serve less than the
+advertised rate.
+
+| type | rate source | physical ceiling | sustained rps | latency key | service ms | concurrency / service |
+| --- | --- | --- | --: | --- | --: | --: |
+| CLIENT | requestsPerSecond 100 000 | -- | 100 000 | p50Ms | 1 | -- |
+| SERVICE | requestsPerSecond 1 000 | -- | 1 000 | p50Ms | 20 | -- |
+| CACHE | operationsPerSecond 50 000 | -- | 50 000 | p50Ms | 1 | -- |
+| DATABASE | queriesPerSecond 5 000 | iops 3 000 | 3 000 | readP50Ms | 5 | -- |
+| QUEUE | messagesPerSecond 10 000 | -- | 10 000 | p50Ms | 5 | -- |
+| LOAD_BALANCER | requestsPerSecond 50 000 | -- | 50 000 | p50Ms | 1 | -- |
+| CDN | requestsPerSecond 100 000 | -- | 100 000 | p50Ms | 10 | -- |
+| WORKER | tasksPerSecond 100 | -- | 100 | processingTimeMs | 100 | 100 |
+| EXTERNAL | requestsPerSecond 100 | -- | 100 | p50Ms | 100 | -- |
+| GATEWAY | requestsPerSecond 10 000 | -- | 10 000 | p50Ms | 5 | -- |
+| AUTH | requestsPerSecond 1 000 | -- | 1 000 | p50Ms | 10 | -- |
+| MONITORING | metricsPerSecond 1 000 | -- | 1 000 | p50Ms | 50 | -- |
+| FUNCTION | invocationsPerSecond 1 000 | -- | 1 000 | p50Ms | 50 | 2 000 |
+| STORAGE | throughputMbps 100 -> 1 250 | iops 10 000 | 1 250 | p50Ms | 5 | -- |
+
+**Reading.** Fourteen of fourteen types declare both a rate and a latency, so
+not one type lands on `UNDECLARED_RATE_RPS` or `UNDECLARED_LATENCY_MS`: the
+criterion's "no silent fallback" half holds for the whole registry. Every
+resolved value equals the hand computation -- including the two rows where the
+physical ceiling is what decides (the database's 5 000 queries/s is capped by
+its 3 000 IOPS, and the object store's 100 Mbps becomes 1 250 rps, under its
+10 000 IOPS). The three types whose declared service time is exactly the 1 ms
+floor (client, cache, load balancer) are why the assertion is on
+`declaresLatency()` and on the source key rather than on the value: a
+value-only check cannot tell a declared 1 ms from the floor.
+
+The concurrency column is the plan's "recompute from concurrency and service
+time". Only the worker and the function declare a cap. The worker's arithmetic
+is exact: 10 in flight x 1000 / 100 ms = 100 rps, the same number as its
+`tasksPerSecond`, so the two declarations describe one capacity. The function's
+cap allows 100 x 1000 / 50 ms = 2 000 rps against a declared 1 000, so the
+advertised rate binds first and the cap is not a second, hidden rate. No type
+has the cap below its advertised rate.
+
+**Decision: KEEP.** Every registry type resolves from its own declared keys to
+the hand-computed figure, with no fallback and no concurrency cap that silently
+throttles below the advertised rate, so the type-keyed lookup is validated and
+nothing was changed. The test is the regression guard: a registry entry that
+drops a rate or latency key, a lookup that stops seeing one, or a new
+`NodeType` with no derived row fails it with the type named.
+

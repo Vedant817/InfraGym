@@ -311,8 +311,17 @@ certain of are marked **(verify)**; no URLs were invented.
   type from `SimulationParameterRegistry`; recompute `sustainedRateRps()` by hand
   from concurrency and service time. Criterion: every declared type's rate equals
   the hand computation and no type falls back to an undeclared latency silently.
-- **Decision: KEEP** -- the type-keyed lookup fixes a real class of bugs
-  (databases reporting 20 ms) and the defaults are stated.
+- **Decision: KEEP** -- benchmarked (`NodeCharacteristicsTest.RegistryTable`;
+  full table in `docs/BENCHMARKS.md` 20). All 14 registry types resolve with
+  both a rate and a latency declared, so none lands on the 1 rps / 1 ms floors,
+  and every resolved value equals the hand computation from the registry's own
+  numbers: client 100 000 rps / 1 ms, database 3 000 rps after its 3 000 IOPS
+  ceiling, storage 1 250 rps from 100 Mbps, function 1 000 rps / 50 ms. The
+  concurrency cap never binds below the advertised rate -- exact for the worker
+  (10 / 100 ms = 100 rps), 2x headroom for the function (2 000 vs 1 000) -- so
+  the type-keyed lookup is validated and nothing was changed. The table is an
+  exhaustive switch over `NodeType`, so a new type must be derived before it
+  compiles.
 
 ### 3.3 Workload generation
 - **Where:** `services/simulation-engine` -- `WorkloadGenerator`,

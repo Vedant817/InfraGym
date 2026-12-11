@@ -78,6 +78,19 @@
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!--
+          Test-only: NodeCharacteristicsTest reads the graph compiler's published
+          defaults from the real SimulationParameterRegistry, so a registry change
+          fails in the module that consumes it instead of drifting from a
+          hand-copied fixture. There is no runtime dependency (the engine never
+          imports the compiler), and the reactor builds the compiler first.
+        -->
+        <dependency>
+            <groupId>com.archforge</groupId>
+            <artifactId>graph-compiler</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

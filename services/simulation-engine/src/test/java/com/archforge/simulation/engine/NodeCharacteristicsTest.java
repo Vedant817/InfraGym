@@ -2,10 +2,17 @@ package com.archforge.simulation.engine;
 
 import com.archforge.contracts.canvas.NodeType;
 import com.archforge.contracts.graph.CompiledNode;
+import com.archforge.graphcompiler.enrichment.SimulationParameterRegistry;
+import com.archforge.graphcompiler.enrichment.SimulationParameters;
 import com.archforge.simulation.support.TestGraphs;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -475,6 +482,157 @@ class NodeCharacteristicsTest {
             assertThat(NodeCharacteristics.typeIsStorage(NodeType.DATABASE)).isTrue();
             assertThat(NodeCharacteristics.typeIsStorage(NodeType.STORAGE)).isTrue();
             assertThat(NodeCharacteristics.typeIsStorage(NodeType.CACHE)).isFalse();
+        }
+    }
+
+    /**
+     * Every type the graph compiler can publish, resolved by the production lookup.
+     *
+     * <p><b>Why a table and not more examples.</b> The tests above each pin one
+     * defect on one hand-built node; none of them can notice a registry entry that
+     * stops declaring a latency, because no fixture reads the registry. The research
+     * matrix (2.2) asks for exactly that: a table of every node type from
+     * {@link SimulationParameterRegistry} with {@code sustainedRateRps()} recomputed
+     * by hand. A value merely copied into a fixture proves nothing when it changes;
+     * reading the registry makes the registry's change fail here, in the module that
+     * consumes it.
+     *
+     * <p><b>What the hand computation is.</b> Per type, the rate is the first of
+     * {@link NodeCharacteristics#RATE_KEYS} present in capacity or throughput,
+     * capped for storage by {@code iops / IOPS_PER_SMALL_READ} (or, with no rate key,
+     * derived from {@code throughputMbps}), floored at one; the service time is the
+     * first of the type's {@link NodeCharacteristics#latencyKeys}. Each row below is
+     * that arithmetic written out from the registry's published numbers, not from
+     * what the code returns -- if the registry changes, the row is wrong and the
+     * failure names the type.
+     *
+     * <p><b>What it found.</b> Nothing to fix: all 14 types declare both a rate and
+     * a latency, every resolved value equals the hand computation, and the
+     * concurrency cap never binds below the advertised rate -- it is exact for the
+     * worker (10 workers / 100 ms = 100/s) and has 2x headroom on the function
+     * (100 / 50 ms = 2 000/s against a declared 1 000). The table is recorded in
+     * {@code docs/BENCHMARKS.md} 20; this test is the regression guard.
+     */
+    @Nested
+    @DisplayName("every type the compiler publishes")
+    class RegistryTable {
+
+        /** One hand-computed row: the rate and service time the registry's numbers imply. */
+        private record Expected(double rateRps, double latencyMs) {
+        }
+
+        private final SimulationParameterRegistry registry = new SimulationParameterRegistry();
+
+        /** A compiled node carrying exactly what the registry publishes for its type. */
+        private CompiledNode compiled(NodeType type) {
+            SimulationParameters parameters = registry.getParameters(type);
+            TestGraphs.Builder builder = TestGraphs.builder(type.getValue(), type, 0);
+            parameters.getCapacity().forEach(builder::capacity);
+            parameters.getLatency().forEach(builder::latency);
+            parameters.getThroughput().forEach(builder::throughput);
+            parameters.getProperties().forEach(builder::property);
+            return builder.build();
+        }
+
+        /**
+         * The hand computation, one exhaustive row per type.
+         *
+         * <p>A switch expression rather than a map on purpose: adding a
+         * {@link NodeType} stops this test compiling until its row is derived, so a
+         * new type cannot arrive with no expectation and quietly pass on the
+         * 1 rps / 1 ms floors.
+         */
+        private Expected handComputed(NodeType type) {
+            return switch (type) {
+                // requestsPerSecond 100 000 (both maps); no storage ceiling; p50Ms 1
+                case CLIENT -> new Expected(100_000, 1);
+                // requestsPerSecond 1 000; p50Ms 20
+                case SERVICE -> new Expected(1_000, 20);
+                // operationsPerSecond 50 000 (throughput); p50Ms 1
+                case CACHE -> new Expected(50_000, 1);
+                // queriesPerSecond 5 000 capped by iops 3 000 (one IOPS per small read); readP50Ms 5
+                case DATABASE -> new Expected(3_000, 5);
+                // messagesPerSecond 10 000; p50Ms 5
+                case QUEUE -> new Expected(10_000, 5);
+                // requestsPerSecond 50 000; p50Ms 1
+                case LOAD_BALANCER -> new Expected(50_000, 1);
+                // requestsPerSecond 100 000 (throughput); p50Ms 10
+                case CDN -> new Expected(100_000, 10);
+                // tasksPerSecond 100; processingTimeMs 100
+                case WORKER -> new Expected(100, 100);
+                // requestsPerSecond 100; p50Ms 100
+                case EXTERNAL -> new Expected(100, 100);
+                // requestsPerSecond 10 000; p50Ms 5
+                case GATEWAY -> new Expected(10_000, 5);
+                // requestsPerSecond 1 000; p50Ms 10
+                case AUTH -> new Expected(1_000, 10);
+                // metricsPerSecond 1 000; p50Ms 50
+                case MONITORING -> new Expected(1_000, 50);
+                // invocationsPerSecond 1 000; processingTimeMs absent, coldStartMs is a
+                // property, so p50Ms 50 is the type-appropriate key
+                case FUNCTION -> new Expected(1_000, 50);
+                // no rate key: throughputMbps 100 -> 1 250, under the 10 000 IOPS ceiling; p50Ms 5
+                case STORAGE -> new Expected(1_250, 5);
+            };
+        }
+
+        @Test
+        @DisplayName("every type resolves to its hand-computed rate and its own latency key")
+        void everyTypeMatchesTheHandComputation() {
+            for (NodeType type : NodeType.values()) {
+                NodeCharacteristics traits = NodeCharacteristics.of(compiled(type));
+                Expected expected = handComputed(type);
+
+                assertThat(traits.declaresThroughput())
+                        .as("throughput declared for %s", type).isTrue();
+                assertThat(traits.declaresLatency())
+                        .as("latency declared for %s", type).isTrue();
+                assertThat(traits.sustainedRateRps())
+                        .as("rate for %s", type).isEqualTo(expected.rateRps());
+                assertThat(traits.baseLatencyMs())
+                        .as("service time for %s", type).isEqualTo(expected.latencyMs());
+
+                List<String> keys = NodeCharacteristics.latencyKeys(type);
+                Double declared = keys.stream()
+                        .map(registry.getParameters(type).getLatency()::get)
+                        .filter(Objects::nonNull)
+                        .findFirst().orElse(null);
+                assertThat(declared)
+                        .as("registry declares a latency key for %s", type).isNotNull();
+                // The flag, not the value, is what distinguishes a declared 1 ms from
+                // the 1 ms floor: client, cache and load balancer declare exactly it.
+                assertThat(traits.baseLatencyMs())
+                        .as("%s is served by its own key, not the floor", type)
+                        .isEqualTo(declared);
+            }
+        }
+
+        @Test
+        @DisplayName("the concurrency cap never binds below the advertised rate")
+        void concurrencyCapIsNotASecondSilentRate() {
+            Map<NodeType, Double> attainableRps = new EnumMap<>(NodeType.class);
+            for (NodeType type : NodeType.values()) {
+                NodeCharacteristics traits = NodeCharacteristics.of(compiled(type));
+                if (!traits.hasConcurrencyLimit()) {
+                    continue;
+                }
+                // Requests per second the cap allows: in-flight requests x (1000 ms /
+                // service time), the same arithmetic DiscreteEventSimulator uses per tick.
+                double byConcurrency = traits.concurrency() * 1000.0 / traits.baseLatencyMs();
+                attainableRps.put(type, byConcurrency);
+                assertThat(byConcurrency)
+                        .as("concurrency x service time for %s", type)
+                        .isGreaterThanOrEqualTo(traits.sustainedRateRps());
+            }
+
+            assertThat(attainableRps.keySet())
+                    .as("only the types whose registry entry declares concurrency")
+                    .containsExactlyInAnyOrder(NodeType.WORKER, NodeType.FUNCTION);
+            // The worker's two declarations describe one capacity exactly...
+            assertThat(attainableRps.get(NodeType.WORKER)).isEqualTo(100.0);
+            // ...while the function's concurrency is not the binding limit: the
+            // advertised 1 000/s is served with the cap at half its capacity.
+            assertThat(attainableRps.get(NodeType.FUNCTION)).isEqualTo(2_000.0);
         }
     }
 }
