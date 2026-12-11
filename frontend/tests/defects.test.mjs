@@ -1,6 +1,7 @@
 // Behavioural tests for the QA-reported defects. Every assertion is on observable
 // output or returned data, never on the shape of an implementation detail.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { rejectionNotice, terminal } from "../lib/format.ts";
@@ -10,7 +11,7 @@ import {
   labelById, newNode, nodeLabel, parseParameters, preflight, serializeTopology, withLabel,
 } from "../lib/topology.ts";
 import { nameMeasurements, rejectionFindings, withComponentNames } from "../lib/naming.ts";
-import { parseSession, serverSessionSnapshot, SESSION_KEY } from "../lib/session-store.ts";
+import { parseSession, readRaw, serverSessionSnapshot, SESSION_KEY } from "../lib/session-store.ts";
 
 // ---------------------------------------------------------------------------------
 // Defect 1: labels live at data.label on the wire, and are read from nowhere else.
@@ -309,6 +310,35 @@ test("the session key is scoped to the session, not shared across the origin", (
   // read through sessionStorage, and the key is stable so the provider and the test
   // cannot drift apart.
   assert.equal(SESSION_KEY, "archforge.session");
+});
+
+test("the session store reads and writes sessionStorage, never localStorage", () => {
+  // Source-level for the write path: the module is browser-only, so the code it can run
+  // is the evidence. Comments are stripped first -- the file explains at length why
+  // localStorage was rejected, and that prose must not count as a use of it.
+  const source = readFileSync(new URL("../lib/session-store.ts", import.meta.url), "utf8");
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  assert.doesNotMatch(code, /localStorage/);
+  assert.match(code, /window\.sessionStorage/);
+
+  // And the read path really goes there: a window whose localStorage throws when
+  // touched still restores the entry, so nothing on this path can be reading it.
+  const memory = new Map();
+  globalThis.window = {
+    sessionStorage: {
+      getItem: (key) => memory.get(key) ?? null,
+      setItem: (key, value) => memory.set(key, value),
+      removeItem: (key) => memory.delete(key),
+    },
+    get localStorage() { throw new Error("the session store must not touch localStorage"); },
+  };
+  try {
+    const entry = JSON.stringify({ authorization: "Bearer x.y.z", username: "qa" });
+    memory.set(SESSION_KEY, entry);
+    assert.equal(readRaw(), entry);
+  } finally {
+    delete globalThis.window;
+  }
 });
 
 // ---------------------------------------------------------------------------------

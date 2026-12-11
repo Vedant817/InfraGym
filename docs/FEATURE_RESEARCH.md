@@ -704,9 +704,19 @@ certain of are marked **(verify)**; no URLs were invented.
   (`JwtCodecTest` proves every single-byte signature flip is rejected). Criterion:
   if a vetted library is within ~10% throughput, prefer it for maintenance and
   claim handling.
-- **Decision: EVALUATE** -- the crypto is correct and tested, but a vetted
-  library buys key rotation, claim validation and future algorithm support for
-  free.
+- **Decision: EVALUATE** -- benchmarked (`JwtCodecBenchmarkTest`; full table in
+  `docs/BENCHMARKS.md` 10). The strict throughput rule is not a KEEP: against a
+  plain Mac + Base64 HS256 codec, issue is ~0.87x (four runs 0.82 / 0.86 /
+  0.87 / 0.98) while verify sits at the boundary, ~0.92x. The codec is at best at
+  parity, and on the issue path often a sixth slower. That gap is JwtCodec's
+  own overhead -- it re-encodes the constant header on every call and
+  round-trips Jackson's payload through a String -- not its safety checks, which
+  are branches on a two-microsecond operation. Proposal: encode the header once
+  and hand Jackson's bytes to the encoder, then re-measure; adopt Nimbus only if
+  it lands within 10% afterwards. Nimbus itself stays unmeasured: it is on no
+  module's classpath and not in the local Maven repository, and it does
+  strictly more work (JOSE parsing, claim registry), so it cannot be assumed
+  faster.
 
 ### 7.2 Registration and sign-in
 - **Where:** `services/design-service` -- `AuthService`, `LoginThrottle`,

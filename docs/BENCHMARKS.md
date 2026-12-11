@@ -508,4 +508,85 @@ cannot silence it; the library upgrade already tracked in
 four main pages, so TanStack Query's dedupe would remove nothing that was
 measured. Revisit when a page mounts two consumers of the same resource.
 
+## 10. Auth: token codec throughput and session properties
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/contracts -am \
+  -Dtest=JwtCodecBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`JwtCodecBenchmarkTest` times `JwtCodec.issue`/`verify` against a reference HS256
+codec written in the test with `javax.crypto.Mac` and `Base64`: the same Jackson
+payload write/read, Base64url without padding, constant-time signature compare
+and 30-second expiry skew, without JwtCodec's defensive checks and with the
+constant header encoded once. Both sides are first checked to produce a
+byte-identical token for the same claims and to read back equal claims, so the
+two loops do the same job on the same input. Per operation: 20 000 warmup calls,
+then 11 paired rounds of 100 000 calls per implementation, alternating which
+goes first; the ratio is computed from the summed thread CPU time, because wall
+time on this shared machine varied by more than the 10% the matrix's rule turns
+on (the same verify loop measured 217k and 416k ops/s in consecutive runs),
+while CPU time does not. Microseconds per op is the reciprocal.
+
+Nimbus is not on the classpath: no pom in the repository declares an
+OAuth2/JOSE starter, `dependency:tree` for `services/contracts` and
+`services/api-gateway` contains no `com.nimbusds` artifact, and the local Maven
+repository has none either, so it cannot be resolved offline. The Nimbus
+sign/verify row is therefore pending. The Mac + Base64 reference is a lower
+bound on what any library costs, because Nimbus does strictly more.
+
+Recorded run:
+
+| implementation | issue ops/s | us/op | verify ops/s | us/op |
+| --- | --: | --: | --: | --: |
+| JwtCodec (hand-rolled) | 492 308 | 2.031 | 488 889 | 2.045 |
+| Mac + Base64 reference | 563 200 | 1.776 | 537 405 | 1.861 |
+| ratio codec/reference | 0.874 | | 0.910 | |
+
+Four runs of the same code gave issue ratios **0.82 / 0.86 / 0.87 / 0.98** and
+verify ratios **0.96 / 0.89 / 0.94 / 0.91**: the two implementations are within
+roughly +/-10% of each other, and the reference was never clearly slower. The
+matrix's strict rule -- keep when JwtCodec is at least 0.9x the reference on
+both operations -- is therefore not reliably met on issue (median ~0.87);
+verify sits at the boundary (~0.92).
+
+**Reading.** No measurement supports the idea that swapping in a JWT library
+would buy throughput: the plain codec, which does less than Nimbus, is at most
+about a sixth faster, and Nimbus parses a JOSE header, resolves keys and
+validates claims on top of that. The measured gap is instead consistent with
+two avoidable allocations in `JwtCodec.issue` -- it re-encodes the constant
+`{"alg":"HS256","typ":"JWT"}` header on every call and turns Jackson's payload
+bytes into a String only to re-encode them as UTF-8 -- with the defensive
+checks being branches on a two-microsecond operation, not the cost.
+
+**Decision: EVALUATE (not KEEP).** Proposal recorded, not executed: encode the
+header once and serialize the payload straight to bytes, then re-run this
+benchmark; adopt Nimbus only if it is within 10% after that. The Nimbus
+comparison remains pending until the dependency is available offline.
+
+**Security properties asserted alongside (all hold):**
+
+- The frontend never writes the session to `localStorage`:
+  `frontend/tests/defects.test.mjs`, *"the session store reads and writes
+  sessionStorage, never localStorage"* strips comments from
+  `lib/session-store.ts`, asserts no `localStorage` in the remaining code and
+  `window.sessionStorage`, and reads the entry through a `window` whose
+  `localStorage` getter throws if touched.
+- A 401 clears only the matching credential (`frontend/tests/api.test.mjs`):
+  *"a 401 on a bearer request clears the stored session"*, *"a stale 401 does
+  not clear a newer session"* and *"endSession clears exactly when the stored
+  credential matches, over generated pairs"* (50 generated pairs).
+- The gateway rejects unauthenticated requests (`GatewaySecurityTest`):
+  `identityHeadersAndInvalidCredentialsCannotAuthenticate` (spoofed `X-User-Id`
+  and a wrong Basic credential are 401 on both HTTP and the WebSocket route),
+  `aForgedOrExpiredBearerTokenIsRejected` (garbage, expired and foreign-signed
+  tokens), `healthIsPublicButActuatorRoutesRequireAnAdministrator` (actuator
+  401 without a credential, 403 for a user, refresh denied even for an admin)
+  and `adminApiRejectsOrdinaryUsersAndRoutesAuthorizedOperators`. On the
+  servlet side `JwtAuthenticationFilterTest.anInvalidOrForeignTokenLeavesTheRequestUnauthenticated`
+  and `withoutAConfiguredSecretNothingIsAuthenticated`. No unauthenticated pass
+  is expected by any of them.
+
 
