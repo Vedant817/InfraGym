@@ -20,6 +20,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -91,15 +92,18 @@ public class SubmissionController {
     }
 
     @GetMapping
-    public List<Dtos.SubmissionSummary> list(Authentication authentication,
-                                             @RequestParam(defaultValue = "50") int limit) {
-        return submissions
+    public ResponseEntity<List<Dtos.SubmissionSummary>> list(
+            Authentication authentication,
+            @RequestParam(defaultValue = "50") int limit,
+            @RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch) {
+        List<Dtos.SubmissionSummary> rows = submissions
                 .findByUserIdOrderBySubmittedAtDesc(authentication.getName(),
                         org.springframework.data.domain.PageRequest.of(0,
                                 Math.max(1, Math.min(limit, 200))))
                 .stream()
                 .map(submission -> toSummary(submission, lastEvent(submission.getId())))
                 .toList();
+        return ConditionalReads.ok(rows, ifNoneMatch, objectMapper);
     }
 
     /**
@@ -112,8 +116,10 @@ public class SubmissionController {
      * for a run that is still going.
      */
     @GetMapping("/{id}")
-    public ResponseEntity<Dtos.SubmissionDetail> get(Authentication authentication,
-                                                     @PathVariable UUID id) {
+    public ResponseEntity<Dtos.SubmissionDetail> get(
+            Authentication authentication,
+            @PathVariable UUID id,
+            @RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch) {
         SubmissionEntity submission = submissions.findByIdAndUserId(id, authentication.getName())
                 .orElse(null);
         if (submission == null) {
@@ -125,12 +131,14 @@ public class SubmissionController {
                         event.getMessage(), event.getOccurredAt(), event.getReceivedAt(),
                         readDetails(event.getDetails())))
                 .toList();
-        return ResponseEntity.ok(new Dtos.SubmissionDetail(
+        // The validator is computed from the body after the ownership check above, so an
+        // unchanged poll is a 304 only for the account that is allowed to read this run.
+        return ConditionalReads.ok(new Dtos.SubmissionDetail(
                 toSummary(submission, lastEvent(id)),
                 stages,
                 simulationOf(submission).map(this::toSimulationSummary).orElse(null),
                 latestEvaluation(submission).map(SubmissionController::toEvaluationView).orElse(null),
-                problems.resultFor(id).orElse(null)));
+                problems.resultFor(id).orElse(null)), ifNoneMatch, objectMapper);
     }
 
     /** One component's per-window series, for a chart. */

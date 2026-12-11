@@ -1103,6 +1103,12 @@ certain of are marked **(verify)**; no URLs were invented.
 - **Decision: EVALUATE** -- polling is fine at current scale; SSE would cut the
   lag and the request count, but only if the run page is opened often enough to
   matter.
+- **Measured (conditional GET, `docs/BENCHMARKS.md` section 30):** the poll now
+  keeps the last `ETag` and sends it as `If-None-Match`; an unchanged run answers
+  `304` with no body, so the 1719-byte gzipped detail (5054 identity) becomes
+  0 bytes of body on every poll that changes nothing -- 91% fewer total wire
+  bytes counting headers, with no p95 latency regression. The bandwidth
+  argument for SSE is gone; what remains is the 2 s lag and the request count.
 
 ### 9.3 Canvas editor
 - **Where:** `frontend/components/canvas/SystemDesignCanvas.tsx`,

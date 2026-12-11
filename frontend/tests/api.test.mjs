@@ -33,6 +33,35 @@ test("requests use the real topology and submission endpoints and forward Basic 
   } finally { globalThis.fetch = original; }
 });
 
+test("a conditional read sends the last ETag and treats 304 as unchanged", async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  try {
+    let respond = () => Response.json({
+      submission: { id: "s1", status: "simulating" }, stages: [],
+      simulation: null, evaluation: null, problemResult: null,
+    }, { headers: { ETag: '"v1"' } });
+    globalThis.fetch = async (url, options) => {
+      calls.push({ url, options });
+      return respond();
+    };
+
+    const first = await api.submission("Basic test", "s1");
+    assert.equal(first.body.submission.id, "s1");
+    assert.equal(first.etag, '"v1"');
+    assert.equal(calls[0].url, "/api/v1/submissions/s1");
+    // Nothing to revalidate on the first poll.
+    assert.equal(calls[0].options.headers["If-None-Match"], undefined);
+
+    respond = () => new Response(null, { status: 304, headers: { ETag: '"v1"' } });
+    const second = await api.submission("Basic test", "s1", first.etag);
+    // No body means the caller's detail is still current, not that the run is gone.
+    assert.equal(second.body, null);
+    assert.equal(second.etag, '"v1"');
+    assert.equal(calls[1].options.headers["If-None-Match"], '"v1"');
+  } finally { globalThis.fetch = original; }
+});
+
 test("stale saves expose the stored revision and reload requirement", async () => {
   const original = globalThis.fetch;
   globalThis.fetch = async () => Response.json({

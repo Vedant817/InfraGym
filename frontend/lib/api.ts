@@ -11,13 +11,19 @@ export class ApiError extends Error {
   }
 }
 /**
- * One request through the same-origin proxy.
+ * One request through the same-origin proxy, up to the response.
+ *
+ * Shared by `request` and `requestConditional` so the error taxonomy stays in one
+ * place: a 401 that must end the session, and the not-ready 404 code that is not
+ * an error about a missing run. A 304 is returned instead of thrown -- it is not
+ * a failure, it is the answer a conditional read exists to receive, and only the
+ * caller knows what "unchanged" means for its data.
  *
  * `authorization` is null only for the two public auth routes; every other call
  * passes the session's header. The header is omitted rather than set empty so the
  * gateway sees an unauthenticated request and answers 401, not a malformed one.
  */
-export async function request<T>(authorization: string | null, path: string, options: RequestInit = {}): Promise<T> {
+async function send(authorization: string | null, path: string, options: RequestInit = {}): Promise<Response> {
   const response = await fetch(`/api/v1${path}`, {
     ...options, cache: "no-store",
     headers: {
@@ -26,6 +32,7 @@ export async function request<T>(authorization: string | null, path: string, opt
       ...(authorization ? { Authorization: authorization } : {}),
     },
   });
+  if (response.status === 304) return response;
   if (!response.ok) {
     // An expired session must not leave the UI claiming to be signed in while every
     // request fails. Clearing it sends the provider back to the sign-in form.
@@ -64,8 +71,37 @@ export async function request<T>(authorization: string | null, path: string, opt
       : `Request failed (${response.status}).`;
     throw new ApiError(response.status, detail ? `${reason} ${detail}` : reason, storedRevision, reloadRequired);
   }
-  if (response.status === 204) return undefined as T;
+  return response;
+}
+
+/** The body of a read, and the validator to send back on the next one. */
+export interface ConditionalRead<T> { body: T | null; etag: string | null }
+
+export async function request<T>(authorization: string | null, path: string, options: RequestInit = {}): Promise<T> {
+  const response = await send(authorization, path, options);
+  if (response.status === 204 || response.status === 304) return undefined as T;
   return await response.json() as T;
+}
+
+/**
+ * A conditional read: the last ETag goes back as `If-None-Match`.
+ *
+ * `body` is null exactly when the server answered 304, meaning the caller's copy
+ * is still current; the returned `etag` is then the one that was sent. Any other
+ * answer carries a body and, when the server provides one, a fresh validator.
+ * The proxy is what forwards the header and the 304 -- this function only has to
+ * keep the tag and ask again.
+ */
+export async function requestConditional<T>(authorization: string, path: string,
+  etag: string | null, signal?: AbortSignal): Promise<ConditionalRead<T>> {
+  const response = await send(authorization, path, {
+    signal,
+    headers: etag ? { "If-None-Match": etag } : {},
+  });
+  const next = response.headers.get("etag");
+  if (response.status === 304) return { body: null, etag: etag ?? next };
+  if (response.status === 204) return { body: undefined as T, etag: next };
+  return { body: await response.json() as T, etag: next };
 }
 const id = encodeURIComponent;
 export const api = {
@@ -84,7 +120,11 @@ export const api = {
   remove: (auth: string, designId: string) => request<void>(auth, `/designs/${id(designId)}`, { method: "DELETE" }),
   submit: (auth: string, designId: string, body: SubmitRequest) => request<Submission>(auth, `/designs/${id(designId)}/submissions`, { method: "POST", body: JSON.stringify(body) }),
   submissions: (auth: string, signal?: AbortSignal) => request<Submission[]>(auth, "/submissions", { signal }),
-  submission: (auth: string, submissionId: string, signal?: AbortSignal) => request<SubmissionDetail>(auth, `/submissions/${id(submissionId)}`, { signal }),
+  // Conditional, unlike the other reads: the run page polls this one every 2 s and
+  // an unchanged run must cost a 304, not the whole detail payload. Pass the last
+  // ETag to revalidate; `body` is null when nothing changed.
+  submission: (auth: string, submissionId: string, etag: string | null = null, signal?: AbortSignal) =>
+    requestConditional<SubmissionDetail>(auth, `/submissions/${id(submissionId)}`, etag, signal),
   measurements: (auth: string, submissionId: string, signal?: AbortSignal) => request<Measurements>(auth, `/submissions/${id(submissionId)}/measurements`, { signal }),
   evaluation: (auth: string, submissionId: string, signal?: AbortSignal) => request<Evaluation>(auth, `/submissions/${id(submissionId)}/evaluation`, { signal }),
   series: (auth: string, submissionId: string, nodeId: string, signal?: AbortSignal) => request<LatencyWindow[]>(auth, `/submissions/${id(submissionId)}/metrics/${id(nodeId)}/series?metric=latency_ms`, { signal }),

@@ -32,17 +32,21 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
         ...(authorization ? { Authorization: authorization } : {}),
         "Content-Type": "application/json", Accept: "application/json",
         ...(request.headers.has("if-match") ? { "If-Match": request.headers.get("if-match")! } : {}),
+        // Revalidation for the polled reads: the browser sends the tag it holds,
+        // and the design service decides whether the representation changed.
+        ...(request.headers.has("if-none-match") ? { "If-None-Match": request.headers.get("if-none-match")! } : {}),
       },
       body: ["POST", "PUT", "PATCH"].includes(request.method) ? await request.text() : undefined,
       cache: "no-store", redirect: "error", signal: AbortSignal.any([request.signal, AbortSignal.timeout(30_000)]),
     });
-    return new Response(upstream.status === 204 ? null : upstream.body, {
-      status: upstream.status,
-      headers: {
-        "Content-Type": upstream.headers.get("content-type") ?? "application/json", "Cache-Control": "no-store",
-        ...(upstream.headers.has("etag") ? { ETag: upstream.headers.get("etag")! } : {}),
-      },
-    });
+    // 304 is bodiless by definition, and the Response constructor refuses a body
+    // for it; Content-Type is meaningless without one. The ETag still goes back
+    // so the client keeps its validator.
+    const bodiless = upstream.status === 204 || upstream.status === 304;
+    const headers: Record<string, string> = { "Cache-Control": "no-store" };
+    if (!bodiless) headers["Content-Type"] = upstream.headers.get("content-type") ?? "application/json";
+    if (upstream.headers.has("etag")) headers.ETag = upstream.headers.get("etag")!;
+    return new Response(bodiless ? null : upstream.body, { status: upstream.status, headers });
   } catch {
     return Response.json({ message: "API gateway is unavailable. Check its connection and try again." }, { status: 502 });
   }

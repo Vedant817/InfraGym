@@ -10,6 +10,7 @@ import org.springframework.http.converter.json.MappingJackson2HttpMessageConvert
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.time.Instant;
@@ -26,6 +27,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -51,7 +53,7 @@ class ProblemEndpointTest {
     void setup() {
         service = mock(ProblemService.class);
         problemId = UUID.randomUUID();
-        mvc = MockMvcBuilders.standaloneSetup(new ProblemController(service))
+        mvc = MockMvcBuilders.standaloneSetup(new ProblemController(service, mapper))
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
                 .build();
     }
@@ -130,6 +132,30 @@ class ProblemEndpointTest {
         mvc.perform(get("/api/v1/leaderboard").principal(USER))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].solved").value(1));
+    }
+
+    @Test
+    void theCatalogAndGlobalLeaderboardRevalidate() throws Exception {
+        when(service.list(any(), any(), any(), any(), anyBoolean(), eq("alice"), eq(false), anyInt()))
+                .thenReturn(List.of());
+        when(service.globalLeaderboard(anyInt()))
+                .thenReturn(List.of(new ProblemDtos.GlobalRow(1, "alice", 100, 1, 1, 2)));
+
+        MvcResult catalog = mvc.perform(get("/api/v1/problems").principal(USER))
+                .andExpect(status().isOk())
+                .andExpect(header().exists("ETag"))
+                .andReturn();
+        mvc.perform(get("/api/v1/problems").principal(USER)
+                        .header("If-None-Match", catalog.getResponse().getHeader("ETag")))
+                .andExpect(status().isNotModified());
+
+        MvcResult board = mvc.perform(get("/api/v1/leaderboard").principal(USER))
+                .andExpect(status().isOk())
+                .andExpect(header().exists("ETag"))
+                .andReturn();
+        mvc.perform(get("/api/v1/leaderboard").principal(USER)
+                        .header("If-None-Match", board.getResponse().getHeader("ETag")))
+                .andExpect(status().isNotModified());
     }
 
     @Test

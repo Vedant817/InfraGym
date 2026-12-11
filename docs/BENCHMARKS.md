@@ -1946,3 +1946,54 @@ bound, and 413 before any parser -- and no alternative was adopted. The test is
 the regression guard: a filter that reads the body, refuses at the wrong
 boundary, stops refusing an oversized request, or lets a topology at the
 documented limits be rejected fails it.
+
+## 30. Conditional GET: bytes on the wire for repeated reads
+
+The run page polls `GET /api/v1/submissions/{id}` every 2 s while a run is in
+progress, and most of those polls find nothing changed. The design service now
+answers these reads with a strong `ETag` (SHA-256 of the representation's JSON)
+and `Cache-Control: private, no-cache`, and a poll that sends the tag back as
+`If-None-Match` gets `304 Not Modified` with no body. The tag is computed from
+the body *after* the ownership check, so it is never a cross-account validator:
+another user's request is refused (404) before any comparison happens.
+
+Reproduce with the stack up and a completed run:
+
+```bash
+ETAG=$(curl -s -D - -o /dev/null -H "Authorization: Bearer $TOKEN" \
+  http://localhost:8080/api/v1/submissions/$ID | awk 'BEGIN{IGNORECASE=1}/^etag:/{print $2}')
+curl -s -o /dev/null -w '%{http_code} %{size_download} %{time_total}\n' \
+  -H "Authorization: Bearer $TOKEN" -H "If-None-Match: $ETAG" \
+  http://localhost:8080/api/v1/submissions/$ID
+# 304 0 0.077
+```
+
+`size_download` is the body, median of five runs on the same machine. The
+baseline is the same request without `If-None-Match` (a full 200), measured
+before the change; `304` is the unchanged poll afterwards.
+
+| Endpoint | 200 identity | 200 gzip | 304 unchanged poll | body reduction |
+| --- | --: | --: | --: | --: |
+| `GET /submissions/{id}` (detail) | 5054 B | 1719 B | 0 B | 100% |
+| `GET /submissions` | 513 B | 353 B | 0 B | 100% |
+| `GET /problems` | 4564 B | 1482 B | 0 B | 100% |
+| `GET /leaderboard` | 164 B | 108 B | 0 B | 100% |
+
+Headers are not free, so the honest total on the wire for the detail read is
+5601 B identity, 2290 B gzipped, and 497 B for a 304: 91.1% fewer bytes than
+identity and 78.3% fewer than gzip. The body -- the part the poll exists to
+avoid resending -- is eliminated; the remaining ~500 B is the HTTP response
+line plus the gateway's rate-limit and CORS headers, which no representation
+change can remove.
+
+Latency does not regress, and the 304 is not a shortcut: the service still runs
+the same queries and serialises the same body to hash it. Paired 20x200/20x304
+against the detail endpoint: median 90.3 ms vs 77.1 ms, p95 222.8 ms vs
+125.0 ms (excluding the ~30 s Docker Desktop port-proxy stalls documented in
+section 2, which hit both paths -- three times on the 200 side, twice on the
+304 side). The saving is bytes, not server time.
+
+**Decision: KEEP.** 100% of the polled body on an unchanged run, with no
+latency cost and no cross-user reuse (the body is built for the caller before
+the tag is compared). Push (SSE) would still cut the request count and the
+2 s lag, but its bandwidth argument is now gone.

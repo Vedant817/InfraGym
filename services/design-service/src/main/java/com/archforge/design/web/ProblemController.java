@@ -1,6 +1,7 @@
 package com.archforge.design.web;
 
 import com.archforge.design.service.ProblemService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -30,22 +32,27 @@ import java.util.UUID;
 public class ProblemController {
 
     private final ProblemService problems;
+    private final ObjectMapper objectMapper;
 
-    public ProblemController(ProblemService problems) {
+    public ProblemController(ProblemService problems, ObjectMapper objectMapper) {
         this.problems = problems;
+        this.objectMapper = objectMapper;
     }
 
     @GetMapping("/problems")
-    public List<ProblemDtos.ProblemSummary> list(
+    public ResponseEntity<List<ProblemDtos.ProblemSummary>> list(
             Authentication authentication,
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String difficulty,
             @RequestParam(required = false) String tag,
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "false") boolean mine,
-            @RequestParam(defaultValue = "50") int limit) {
-        return problems.list(q, difficulty, tag, status, mine, authentication.getName(),
-                isAdmin(authentication), limit);
+            @RequestParam(defaultValue = "50") int limit,
+            @RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch) {
+        // The body already reflects this caller's visibility and filters, so its hash is a
+        // safe validator: a 304 can only mean "this account's catalog page is unchanged".
+        return ConditionalReads.ok(problems.list(q, difficulty, tag, status, mine,
+                authentication.getName(), isAdmin(authentication), limit), ifNoneMatch, objectMapper);
     }
 
     @GetMapping("/problems/stats")
@@ -164,8 +171,10 @@ public class ProblemController {
     }
 
     @GetMapping("/leaderboard")
-    public List<ProblemDtos.GlobalRow> globalLeaderboard(@RequestParam(defaultValue = "50") int limit) {
-        return problems.globalLeaderboard(limit);
+    public ResponseEntity<List<ProblemDtos.GlobalRow>> globalLeaderboard(
+            @RequestParam(defaultValue = "50") int limit,
+            @RequestHeader(value = "If-None-Match", required = false) String ifNoneMatch) {
+        return ConditionalReads.ok(problems.globalLeaderboard(limit), ifNoneMatch, objectMapper);
     }
 
     /** The caller's own profile. There is deliberately no route to someone else's. */

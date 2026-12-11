@@ -1,10 +1,29 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api } from "./api";
+// ".ts" on value imports, as lib/naming.ts does: the Node test runner resolves
+// imports itself and has no bundler to guess the extension.
+import { api, type ConditionalRead } from "./api.ts";
 import type { SubmissionDetail } from "./contracts";
-import { message, terminal } from "./format";
+import { message, terminal } from "./format.ts";
 
-interface PollState { detail: SubmissionDetail | null; error: string; lastUpdated: string | null }
+export interface PollState { detail: SubmissionDetail | null; error: string; lastUpdated: string | null }
+
+/**
+ * What one poll changes on screen.
+ *
+ * A 304 is the common case while a run is in progress: the server says the
+ * representation is unchanged. In that case the previous state object is
+ * returned as-is, so React bails out and nothing re-renders -- the detail on
+ * screen is already the current one. A previous error is cleared, because this
+ * attempt succeeded, but the detail is never touched.
+ */
+export function applyPoll(state: PollState, read: ConditionalRead<SubmissionDetail>): PollState {
+  if (!read.body) {
+    return state.error ? { ...state, error: "" } : state;
+  }
+  return { detail: read.body, error: "", lastUpdated: new Date().toISOString() };
+}
+
 export function useSubmission(authorization: string, id: string) {
   const [state, setState] = useState<PollState>({ detail: null, error: "", lastUpdated: null });
   const [version, setVersion] = useState(0);
@@ -12,13 +31,22 @@ export function useSubmission(authorization: string, id: string) {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
+    // Per-effect, not state: the tag is bookkeeping for the next request and a
+    // new one must not re-render the page. A new effect (different run, credential
+    // or a retry) starts without a tag, which is correct -- it may be another run.
+    let etag: string | null = null;
+    let status: string | null = null;
     async function poll() {
       try {
-        const detail = await api.submission(authorization, id, AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]));
+        const read = await api.submission(authorization, id, etag, AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]));
         if (controller.signal.aborted) return;
         failures = 0;
-        setState({ detail, error: "", lastUpdated: new Date().toISOString() });
-        if (!terminal(detail.submission.status)) timer = setTimeout(poll, 2_000);
+        if (read.etag) etag = read.etag;
+        if (read.body) status = read.body.submission.status;
+        setState((previous) => applyPoll(previous, read));
+        // A 304 carries no status; the last one received still decides whether
+        // the run is finished, so an unchanged poll of a live run keeps polling.
+        if (!terminal(status ?? "")) timer = setTimeout(poll, 2_000);
       } catch (reason) {
         if (controller.signal.aborted) return;
         failures += 1;
