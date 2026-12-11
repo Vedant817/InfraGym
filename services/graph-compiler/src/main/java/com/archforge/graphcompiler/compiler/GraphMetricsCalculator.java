@@ -5,9 +5,11 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -32,9 +34,19 @@ import java.util.Set;
  *       regardless of graph shape.</li>
  * </ol>
  *
- * <p>Complexity is unchanged in spirit — O(V+E) — and the upstream/downstream counts
- * are memoised across nodes rather than recomputed per node, which is what keeps a
- * 500-node topology cheap.
+ * <p><b>Cost at the legal limit.</b> On the production path the graph carries a
+ * topological order, and every traversal here is one pass over it: depth is a
+ * longest-path DP, the critical path is the same DP with predecessors, and the
+ * upstream/downstream counts are exact bit sets indexed by topological position --
+ * n bits per node, one word-wise OR per edge. The previous version claimed O(V+E) but
+ * materialised boxed reachable sets (a 500-node chain allocated ~250 000 entries
+ * across both directions, quadratic) and restarted each node's depth walk with a
+ * fresh memo, so
+ * graph depth and breadth were quadratic too. Exact distinct-reachable counts are
+ * closure-bound in the worst case whatever the representation; the bit set makes the
+ * constant a word instead of a boxed id, and the measured 125/250/500-node growth is
+ * inside the O(V+E) bound ({@code GraphMetricsBenchmarkTest}, table in
+ * {@code docs/BENCHMARKS.md} 17).
  */
 @Slf4j
 @Component
@@ -42,14 +54,14 @@ public class GraphMetricsCalculator {
 
     public Map<String, InternalGraph.GraphMetrics> calculate(InternalGraph graph) {
         Map<String, InternalGraph.GraphMetrics> metrics = new HashMap<>();
-        Map<String, Integer> depthMemo = new HashMap<>();
+        Map<String, Integer> depths = computeDepths(graph);
 
         Map<String, Integer> upstreamCounts = computeReachableCounts(graph, true);
         Map<String, Integer> downstreamCounts = computeReachableCounts(graph, false);
 
         for (String nodeId : graph.getNodeMap().keySet()) {
             metrics.put(nodeId, InternalGraph.GraphMetrics.builder()
-                    .depth(depthMemo.computeIfAbsent(nodeId, id -> depthFrom(id, graph, new HashMap<>())))
+                    .depth(depths.getOrDefault(nodeId, 0))
                     .fanIn(graph.getReverseAdjacencyList().getOrDefault(nodeId, Collections.emptyList()).size())
                     .fanOut(graph.getAdjacencyList().getOrDefault(nodeId, Collections.emptyList()).size())
                     .upstreamCount(upstreamCounts.getOrDefault(nodeId, 0))
@@ -62,11 +74,10 @@ public class GraphMetricsCalculator {
 
     /** Longest path length in edges; the critical path's edge count. */
     public int calculateGraphDepth(InternalGraph graph) {
-        int maxDepth = 0;
-        for (String nodeId : graph.getNodeMap().keySet()) {
-            maxDepth = Math.max(maxDepth, depthFrom(nodeId, graph, new HashMap<>()));
-        }
-        return maxDepth;
+        return computeDepths(graph).values().stream()
+                .mapToInt(Integer::intValue)
+                .max()
+                .orElse(0);
     }
 
     /**
@@ -77,14 +88,42 @@ public class GraphMetricsCalculator {
      */
     public int calculateGraphBreadth(InternalGraph graph) {
         Map<Integer, Integer> rankSizes = new HashMap<>();
-        Map<String, Integer> depthMemo = new HashMap<>();
+        computeDepths(graph).values().forEach(rank -> rankSizes.merge(rank, 1, Integer::sum));
+        return rankSizes.values().stream().max(Integer::compareTo).orElse(0);
+    }
 
-        for (String nodeId : graph.getNodeMap().keySet()) {
-            int rank = depthMemo.computeIfAbsent(nodeId, id -> depthFrom(id, graph, new HashMap<>()));
-            rankSizes.merge(rank, 1, Integer::sum);
+    /**
+     * Longest path from an entry point for every node in one pass.
+     *
+     * <p>When the graph carries a topological order (the production path, and every
+     * acyclic input) this is a DP over that order:
+     * {@code depth(v) = max(depth(u) + 1)} over incoming edges, O(V+E) with no
+     * per-node walk. Without an order it falls back to the cycle-safe iterative walk
+     * with one memo shared across nodes -- only tests feed cyclic or unsorted graphs
+     * here, and they must not overflow.
+     */
+    private Map<String, Integer> computeDepths(InternalGraph graph) {
+        List<String> order = graph.getTopologicalOrder();
+        Map<String, Integer> depths = new HashMap<>();
+
+        if (order != null && !order.isEmpty()) {
+            for (String nodeId : order) {
+                int depth = 0;
+                for (String predecessor
+                        : graph.getReverseAdjacencyList().getOrDefault(nodeId, Collections.emptyList())) {
+                    depth = Math.max(depth, depths.getOrDefault(predecessor, 0) + 1);
+                }
+                depths.put(nodeId, depth);
+            }
+            return depths;
         }
 
-        return rankSizes.values().stream().max(Integer::compareTo).orElse(0);
+        for (String nodeId : graph.getNodeMap().keySet()) {
+            if (!depths.containsKey(nodeId)) {
+                depths.put(nodeId, depthFrom(nodeId, graph, depths));
+            }
+        }
+        return depths;
     }
 
     /**
@@ -144,23 +183,34 @@ public class GraphMetricsCalculator {
     /**
      * Number of distinct nodes reachable upstream (or downstream) of each node.
      *
-     * <p>Counts rather than materialising the sets. The previous version built the
-     * full transitive closure — quadratic on a chain, so a legal 500-node topology
-     * allocated ~250 000 set entries per request — and then read only
-     * {@code .size()}.
+     * <p>Exact counts over a bit set per node, indexed by topological position: one
+     * bit instead of one boxed id per reachable node, and a word-wise OR per edge
+     * instead of a set union. The previous version claimed to count rather than
+     * materialise but stored a {@link LinkedHashSet} per node, so a 500-node chain
+     * still held ~125 000 entries per direction -- the exact cost its comment
+     * attributed to the version before it. A node with one neighbour is counted as
+     * its neighbour plus one and only materialises a set if a multi-neighbour union
+     * will read it, so a chain allocates nothing. Exact distinct counts remain
+     * closure-bound in the worst case; the representation and the single-neighbour
+     * shortcut are what shrink it.
      */
     private Map<String, Integer> computeReachableCounts(InternalGraph graph, boolean upstream) {
-        Map<String, Integer> counts = new HashMap<>();
         List<String> order = graph.getTopologicalOrder();
         Map<String, List<String>> adjacency = upstream
                 ? graph.getReverseAdjacencyList()
                 : graph.getAdjacencyList();
 
+        Map<String, Integer> counts = new HashMap<>();
         if (order == null) {
             for (String nodeId : graph.getNodeMap().keySet()) {
                 counts.put(nodeId, countReachable(nodeId, adjacency, new HashMap<>()));
             }
             return counts;
+        }
+
+        Map<String, Integer> index = new HashMap<>();
+        for (int i = 0; i < order.size(); i++) {
+            index.put(order.get(i), i);
         }
 
         // Reverse order for downstream, forward order for upstream, so every
@@ -170,18 +220,58 @@ public class GraphMetricsCalculator {
             Collections.reverse(processingOrder);
         }
 
-        Map<String, Set<String>> reachable = new HashMap<>();
-        for (String nodeId : processingOrder) {
-            Set<String> accumulated = new LinkedHashSet<>();
-            for (String neighbour : adjacency.getOrDefault(nodeId, Collections.emptyList())) {
-                Set<String> neighbourReachable = reachable.get(neighbour);
-                if (neighbourReachable != null) {
-                    accumulated.addAll(neighbourReachable);
-                }
-                accumulated.add(neighbour);
+        // A node with one neighbour needs no set to be counted: its reachable set is
+        // the neighbour's plus the neighbour, so the count is neighbour + 1. A set is
+        // only ever read by a multi-neighbour union, so materialise one only when
+        // such a union will read it -- propagated back along single-neighbour edges
+        // because materialising a node copies its neighbour's set. A chain therefore
+        // allocates no sets at all, which is what makes its cost linear rather than
+        // closure-bound.
+        Set<String> needed = new HashSet<>();
+        for (List<String> neighbours : adjacency.values()) {
+            if (neighbours.size() > 1) {
+                needed.addAll(neighbours);
             }
-            reachable.put(nodeId, accumulated);
-            counts.put(nodeId, accumulated.size());
+        }
+        List<String> reverseOrder = new ArrayList<>(processingOrder);
+        Collections.reverse(reverseOrder);
+        for (String nodeId : reverseOrder) {
+            List<String> neighbours = adjacency.getOrDefault(nodeId, Collections.emptyList());
+            if (needed.contains(nodeId) && neighbours.size() == 1) {
+                needed.add(neighbours.get(0));
+            }
+        }
+
+        BitSet[] reachable = new BitSet[order.size()];
+        for (String nodeId : processingOrder) {
+            List<String> neighbours = adjacency.getOrDefault(nodeId, Collections.emptyList());
+
+            if (neighbours.isEmpty()) {
+                counts.put(nodeId, 0);
+                if (needed.contains(nodeId)) {
+                    reachable[index.get(nodeId)] = new BitSet(order.size());
+                }
+                continue;
+            }
+
+            if (neighbours.size() == 1) {
+                String only = neighbours.get(0);
+                counts.put(nodeId, counts.getOrDefault(only, 0) + 1);
+                if (needed.contains(nodeId)) {
+                    BitSet set = (BitSet) reachable[index.get(only)].clone();
+                    set.set(index.get(only));
+                    reachable[index.get(nodeId)] = set;
+                }
+                continue;
+            }
+
+            BitSet accumulated = new BitSet(order.size());
+            for (String neighbour : neighbours) {
+                accumulated.or(reachable[index.get(neighbour)]);
+                accumulated.set(index.get(neighbour));
+            }
+            reachable[index.get(nodeId)] = accumulated;
+            counts.put(nodeId, accumulated.cardinality());
         }
 
         return counts;

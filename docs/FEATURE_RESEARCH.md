@@ -192,8 +192,24 @@ certain of are marked **(verify)**; no URLs were invented.
   125/250/500 nodes (ratio within 2.5x per doubling) and compare reachable counts
   to a naive BFS on 100 random graphs. Criterion: exact match with BFS and
   sub-linear-per-doubling growth.
-- **Decision: KEEP** -- the asymptotic fix is measured by construction and the
-  semantics (breadth = max rank width) match what the canvas draws.
+- **Decision: KEEP, with the implementation corrected** -- benchmarked
+  (`GraphMetricsBenchmarkTest`; full table in `docs/BENCHMARKS.md` 17). The
+  measurement falsified the O(V+E) claim this entry rested on: on the chain the
+  per-node pass grew 3.93x per doubling and the graph-level trio 2.86x, because
+  the "counts rather than materialising" reachable sets were still boxed
+  `LinkedHashSet`s (~125 000 entries per direction at 500 nodes, the cost the
+  comment blamed on the version before it) and depth restarted its walk with a
+  fresh memo for every node. The counts are now bit sets indexed by topological
+  position (one bit per reachable node, a word-wise OR per edge) and a node with
+  one neighbour is counted as neighbour + 1, materialising a set only when a
+  multi-neighbour union will read it -- a chain allocates none. Depth is one
+  longest-path DP over the topological order already on the graph. Re-measured,
+  every doubling is 1.79-2.31x on a quiet machine (the test's guard is 3.0x, the
+  quadratic signature being 4x; a loaded machine reaches 2.9x), and the counts
+  match a naive BFS on all 2 067 nodes of 100 random DAGs. Exact
+  distinct-reachable counts stay closure-bound in the worst case, so the claim is
+  now "linear plus that term", not O(V+E); the semantics (breadth = max rank
+  width, depth = longest path) are unchanged and match what the canvas draws.
 
 ### 2.5 DAG compilation and enrichment
 - **Where:** `services/graph-compiler` -- `DagCompiler`,
