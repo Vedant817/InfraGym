@@ -1892,3 +1892,57 @@ queueing while the list read costs 15 ms server-side. The k6 profile and
 `SavedListConcurrencyTest` are the regression guards: a save path that returns
 500 under a race, a list that shows a pair twice, or a further p95 collapse
 fails them.
+
+## 29. Request size limits: the largest documented topology, and oversized bodies refused before they are read
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/design-service -am \
+  -Dtest=RequestSizeLimitBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`RequestSizeLimitBenchmarkTest` drives the production `RequestSizeLimitFilter`
+(8 MB, `application.yml`'s default) two ways. The **maximum topology** is built
+from the real `Topology`/`CanvasNode`/`CanvasEdge` contract model at every limit
+`SchemaValidator` documents -- 500 nodes, 2 000 edges, 128-char ids, 200-char
+labels, 32 config entries whose values total 4 096 characters per node -- and
+serialised with Jackson; the test first asserts the fixture is at those limits
+(so "it fits" cannot pass because the payload shrank), then measures its bytes and
+pushes the same bytes through the filter. The **oversized** requests declare a
+length but offer a body only through `getInputStream()`: that call is counted and
+the stream throws on its first read. A filter that answered 413 only after
+touching the body would fail on the read, not on the status. The cap boundary and
+the no-length case are pinned too, and ten 50 MiB requests run concurrently.
+
+| nodes | edges | config entries | config chars | payload bytes | cap bytes | headroom | filter |
+| --: | --: | --: | --: | --: | --: | --: | :-- |
+| 500 | 2 000 | 32 | 4 096 | 3 966 076 | 8 388 608 | 2.12x | passed |
+
+| case | declared bytes | status | body opened | parser ran |
+| --- | --: | --: | --: | :-- |
+| exactly the cap | 8 388 608 | 200 | 0 | yes |
+| one byte over the cap | 8 388 609 | 413 | 0 | no |
+| 50 MiB body | 52 428 800 | 413 | 0 | no |
+| no declared length (chunked) | -1 | 200 | 0 | yes |
+| ten concurrent 50 MiB bodies | 52 428 800 each | 413 each | 0 | no |
+
+**Reading.** The maximum documented topology is 3.97 MB, less than half the cap,
+so the 8 MB default has 2.12x headroom over everything the schema bounds. Free-text
+fields (description, handles, labels on edges) have no documented maximum and are
+filled generously here; they are bounded only by this cap, so the measured size is
+a lower bound on the worst case and the headroom is the honest one. The refusal is
+an ordering, not just a status: for a 50 MiB declared body the body stream is
+never opened and the chain behind the filter never runs, which is what "before
+Jackson parses it" means. Ten of those at once request zero bytes in total, so the
+no-OOM half is a property of the mechanism -- the check is a length comparison and
+nothing is buffered -- rather than a heap observation that a GC pause could
+confuse. The boundary is the documented one: the cap itself passes (`>`), one byte
+over is refused, and a chunked body with no declared length is deliberately not
+checked here because the container and the gateway bound it.
+
+**Decision: KEEP.** The filter is the right mechanism -- O(1) memory, a real
+bound, and 413 before any parser -- and no alternative was adopted. The test is
+the regression guard: a filter that reads the body, refuses at the wrong
+boundary, stops refusing an oversized request, or lets a topology at the
+documented limits be rejected fails it.

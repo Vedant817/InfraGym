@@ -937,7 +937,8 @@ certain of are marked **(verify)**; no URLs were invented.
   p95 under 500 ms and exactly 10 wrong guesses allowed per account per window.
 - **Decision: KEEP** -- for a single-tenant practice platform the controls match
   the threat model; an external IdP is an EVALUATE only if SSO/social/MFA is a
-  product requirement.
+  product requirement. Not executed: the sign-in latency and token-issue halves
+  need k6 against the live stack.
 
 ### 7.3 Gateway authentication and authorization
 - **Where:** `services/api-gateway` -- `SecurityConfig`,
@@ -956,7 +957,9 @@ certain of are marked **(verify)**; no URLs were invented.
   the filter overhead per request. Criterion: zero unauthenticated passes and
   filter overhead under 1 ms p95.
 - **Decision: KEEP** -- defence in depth at both hops is the right call, and the
-  public-route list is explicit.
+  public-route list is explicit. Not executed: the method x path matrix already
+  exists as `GatewaySecurityTest`, but the k6 filter-overhead half needs the live
+  stack.
 
 ### 7.4 Frontend session storage
 - **Where:** `frontend/lib/session-store.ts`, `frontend/components/session-provider.tsx`;
@@ -1002,7 +1005,8 @@ certain of are marked **(verify)**; no URLs were invented.
   Criterion: zero unexpected 429 at 150 VUs, p95 under 250 ms, and no single VU
   starved.
 - **Decision: KEEP** -- the limiter is already the documented capacity lever and
-  the separate auth bucket is a thoughtful split.
+  the separate auth bucket is a thoughtful split. Not executed: its benchmark is
+  the existing k6 ramp, which needs the live stack.
 
 ### 8.2 Same-origin proxy allowlist
 - **Where:** `frontend/app/api/v1/[...path]/route.ts`,
@@ -1033,7 +1037,18 @@ certain of are marked **(verify)**; no URLs were invented.
 - **Benchmark:** oversized payload test (e.g. 50 MB topology) must return 413
   before JSON parsing; the maximum legal topology must pass. Criterion: 413 for
   oversized and no OOM under 10 concurrent oversized requests.
-- **Decision: KEEP** -- cheap denial of service protection with a clear bound.
+- **Decision: KEEP** -- benchmarked (`RequestSizeLimitBenchmarkTest`; full table in
+  `docs/BENCHMARKS.md` 29). A topology built from the contract classes at every
+  documented limit -- 500 nodes, 2 000 edges, 128-char ids, 200-char labels, 32
+  config entries totalling 4 096 characters per node -- serialises to 3 966 076
+  bytes, 2.12x under the 8 MB cap, and the filter passes it. A declared 50 MiB body
+  is answered 413 with the body stream never opened and the chain behind the filter
+  never run, so the refusal is proven to come before parsing rather than after; the
+  cap itself passes while one byte over is refused; and ten concurrent 50 MiB
+  declarations are all refused with zero reads, which is the no-OOM property of a
+  length-only check. A chunked body is the documented exception -- no declared
+  length, no up-front check, bounded by the container and the gateway. No
+  alternative was adopted.
 
 ---
 
