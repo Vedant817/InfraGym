@@ -688,8 +688,21 @@ certain of are marked **(verify)**; no URLs were invented.
   outcome and total; assert exact scores and required-criterion blocking.
   Criterion: exact match for all catalog problems and the fallback path when a
   rubric is absent.
-- **Decision: KEEP** -- pure, tested, and the conservative aggregation is
-  defensible.
+- **Decision: KEEP** -- benchmarked (`RubricScoringBenchmarkTest`; full table in
+  `docs/BENCHMARKS.md` 25). All eight built-in rubrics x four fixture shapes
+  (all-pass, all-fail, mixed, and each required criterion failing alone) give
+  50 fixtures and 289 checked outcomes, every one equal to a hand reference
+  derived from the fixture's declared facts rather than from the scorer: zero
+  mismatches. In all 26 required-criterion fixtures the weighted total still
+  clears the passing score, so the `required` veto -- not the arithmetic -- is
+  what fails them. The fallback path is exact too (73 against 70 passes, 69
+  fails, no evaluation cannot), and it surfaced one contract defect: with no
+  stored evaluation the outcome reported `observed = 0` and claimed the
+  evaluator's score was used, while the frontend contract declares null as
+  unmeasured and renders it "unmeasured"; the fallback now reports null with an
+  honest detail, and a real evaluator score of zero still reports 0. The rubric
+  is the right abstraction, the arithmetic composes on the shipped content, and
+  the conservative aggregation is unchanged.
 
 ### 6.3 Catalog state machine, proposals and seeding
 - **Where:** `services/design-service` -- `ProblemService`, `ProblemEntity`,

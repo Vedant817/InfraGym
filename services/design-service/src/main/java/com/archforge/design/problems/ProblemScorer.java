@@ -61,9 +61,18 @@ public class ProblemScorer {
             int fallback = evaluation == null ? 0 : evaluation.overallScore();
             return new ProblemScore(fallback, 100, fallback >= problem.getPassingScore(),
                     List.of(new RubricOutcome("evaluation", "Evaluator overall score", 100,
-                            fallback >= problem.getPassingScore(), (double) fallback,
+                            fallback >= problem.getPassingScore(),
+                            // Unmeasured is null, not zero -- the same rule the metric
+                            // aggregate and the normal EVALUATION path already follow, and
+                            // what the frontend contract promises ("null when it could not
+                            // be measured"). A stored zero would read as a real verdict.
+                            evaluation == null ? null : (double) fallback,
                             (double) problem.getPassingScore(),
-                            "The problem has no rubric; the evaluator's score was used.")));
+                            evaluation == null
+                                    ? "The problem has no rubric and no evaluation was "
+                                    + "stored; the run scores zero."
+                                    : "The problem has no rubric; the evaluator's score "
+                                    + "was used.")));
         }
 
         Topology topology = readTopology(submission);

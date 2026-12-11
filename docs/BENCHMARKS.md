@@ -1614,3 +1614,82 @@ rubrics cross storage unchanged; validation stays with the type. The test is the
 regression guard: a malformed shape that starts being accepted, a refusal that
 stops naming its entry, or a legal rubric that changes across the round trip
 fails it.
+
+## 25. Rubric scoring: every built-in problem's rubric against a hand reference, and the fallback path
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/design-service -am \
+  -Dtest=RubricScoringBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`RubricScoringBenchmarkTest` reads the eight built-in problems from
+`problems/catalog.json` and, for each, scores four kinds of fixture through the
+production `ProblemScorer` (real `ProblemEntity`, `SubmissionEntity`,
+`SimulationEntity`, `Evaluation` and `NodeMetric` objects): everything passes,
+everything fails, a mixed run, and -- one per required criterion -- the
+all-passing run with only that criterion broken. The expectation is derived from
+the fixture's declared facts by a hand reference in the test, not from the
+scorer: the criterion's own kind and threshold, the five metrics the catalog
+actually uses (`p99_latency_ms`, `error_rate`, `utilization`,
+`completion_rate`, `reconciles`) computed from the raw offered / served /
+failed / queued numbers, the weighted share in long arithmetic, and the
+required-criterion veto. Every outcome is compared field by field (key, title,
+weight, passed, observed, expected, a non-blank detail when failed) and so are
+the problem's total, its maximum and its verdict. The reference throws on a
+catalog metric it does not know, so a new metric cannot slip past unexamined.
+
+The catalog and the fixture count are asserted so the empty mismatch list cannot
+be vacuous, and the last assertion is the one the `required` flag exists for:
+for every required-criterion fixture the weighted total still clears the
+problem's passing score, so only the veto can fail the run.
+
+| problem | criteria | fixtures | checks | all-pass total | all-fail total | mixed total | required-fail fixtures | blocked above passing |
+| --- | --: | --: | --: | --: | --: | --: | --: | --: |
+| url-shortener | 6 | 5 | 30 | 100 | 0 | 65 | 2 | 2 |
+| rate-limiter | 5 | 6 | 30 | 100 | 0 | 35 | 3 | 3 |
+| chat-service | 6 | 6 | 36 | 100 | 0 | 70 | 3 | 3 |
+| news-feed | 6 | 6 | 36 | 100 | 0 | 100 | 3 | 3 |
+| ticketmaster | 6 | 7 | 42 | 100 | 0 | 80 | 4 | 4 |
+| payment-ledger | 6 | 7 | 42 | 100 | 0 | 35 | 4 | 4 |
+| distributed-cache | 4 | 6 | 24 | 100 | 0 | 0 | 3 | 3 |
+| video-streaming | 7 | 7 | 49 | 100 | 0 | 70 | 4 | 4 |
+
+Totals: 46 criteria, 50 fixtures, 289 outcome checks, 26 required-criterion
+fixtures, all 26 blocked above the passing score. Zero mismatches. The mixed
+totals spread over the whole range (0, 35, 65, 70, 80, 100) because the
+catalog's rubrics use every criterion kind -- component, redundancy, metric and
+evaluation -- both operators, required and optional criteria, integer and
+fractional thresholds, and metrics that read the topology, the simulation or the
+evaluator; a constant would not reproduce them.
+
+The fallback half scores a problem whose rubric is absent: 73 against a passing
+score of 70 passes, 69 does not, and a run with no stored evaluation scores 0
+and does not pass. That last case surfaced a contract defect: the fallback
+outcome reported `observed = 0` and the detail "the evaluator's score was used"
+when there was no evaluator score at all. The frontend contract
+(`frontend/lib/contracts.ts`) declares `observed` nullable and the result panel
+renders null as "unmeasured" -- a stored zero reads as a real verdict of zero.
+The metric aggregate and the normal EVALUATION path already answer null for an
+unmeasured value; the fallback now does too, with a detail that says no
+evaluation was stored. A real evaluator score of zero still reports 0.
+
+**Reading.** The scorer's rules compose exactly on the rubrics the product
+ships: 289 checked outcomes across 50 fixtures and eight problems, all equal to
+the independently derived reference, with the required veto demonstrated to be
+what decides 26 runs whose weighted total alone would have passed them. The
+eight rubrics are content and can be edited independently of the scorer, which
+is why this is measured on the catalog rather than only on synthetic criteria:
+a renamed metric, a threshold edited past its required sibling, or a weight
+change that breaks the share arithmetic fails here with the problem and the
+criterion named. The fallback path is a data-defect path, and its exact numbers
+(73/70 pass, 69 fail, null cannot) are pinned rather than eyeballed.
+
+**Decision: KEEP.** The weighted rubric is the right abstraction and its
+arithmetic is exact on every shipped problem; no alternative was adopted. The
+only production change is the fallback's unmeasured observation, which is a
+contract fix, not a tuned value. The test is the regression guard: a scorer
+rule that stops composing, a catalog rubric that drifts from its hand
+reference, a required criterion that stops vetoing, or a fallback that reports
+a zero for an unmeasured evaluator fails it.
