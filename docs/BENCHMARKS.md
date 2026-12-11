@@ -888,3 +888,75 @@ and its one-round-trip reporting is duplicate-free, so no validator was changed.
 The benchmark is the regression guard: a validator that starts reporting the
 same finding twice, or a validation path that crosses the 50 ms p99 budget at
 500 nodes / 2 000 edges, fails it.
+
+## 15. Cycle detection: bounded cost at the limits and completeness against full enumeration
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/graph-compiler -am \
+  -Dtest=CycleDetectionBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`CycleDetectionBenchmarkTest` drives the production `CycleDetector` over three
+kinds of shape. **Timed shapes** (warmed up 50 runs, then 500 timed runs,
+nearest-rank percentiles): the 500-node chain; a 500-node / 2 000-edge forward
+DAG at the legal edge cap; a 500-node chain with a back edge and a skip edge
+every 25 nodes (10 cycles, one giant strongly connected component); and a
+30-node strongly connected graph with cyclomatic number 50 (79 edges), which
+must stop at the 10-cycle cap. **Completeness corpus**: 600 seeded random
+graphs (2-7 nodes, edge density 0.2 / 0.35 / 0.5 / 0.75) where an exhaustive DFS
+over every simple cycle -- the complete set Johnson's algorithm produces -- is
+cheap enough to be the independent reference. Each reported cycle is checked to
+be a real elementary cycle that closes, and each is compared with the reference:
+a reported cycle must exist, and when the complete set has at most the cap's 10
+cycles the detector must have reported all of them.
+
+The first run is the old global-visited DFS, the second the Johnson enumeration
+that replaced it:
+
+| shape | nodes | edges | reported | p50 | p95 | p99 | max |
+| --- | --: | --: | --: | --: | --: | --: | --: |
+| old DFS: chain | 500 | 499 | 0 | 0.272 | 0.606 | 0.882 | 4.789 |
+| old DFS: forward DAG | 500 | 2 000 | 0 | 0.403 | 0.601 | 0.891 | 46.136 |
+| old DFS: cyclic blocks | 500 | 537 | 10 | 0.546 | 1.578 | 2.535 | 6.271 |
+| Johnson: chain | 500 | 499 | 0 | 0.423 | 0.899 | 1.160 | 2.631 |
+| Johnson: forward DAG | 500 | 2 000 | 0 | 0.905 | 1.495 | 2.006 | 3.391 |
+| Johnson: cyclic blocks | 500 | 537 | 10 | 7.587 | 10.821 | 12.124 | 15.433 |
+| Johnson: dense, cyclomatic 50 | 30 | 79 | 10 | 0.051 | 0.066 | 0.082 | 0.151 |
+
+All times in milliseconds. The dense row was added after the replacement, so
+the old DFS has no number for it; its output was already capped at 10.
+
+| completeness corpus | graphs | complete set under the cap | graphs reported incompletely | distinct cycles missed |
+| --- | --: | --: | --: | --: |
+| old DFS | 600 | 454 | 83 | 196 |
+| Johnson | 600 | 454 | 0 | 0 |
+
+The corpus is the same seeded one (20261211) in both runs, so the 454 is the
+same set of graphs.
+
+**Reading.** The old DFS was fast but wrong about its own contract. It always
+finds at least one cycle -- a directed graph is cyclic exactly when its DFS
+produces a back-edge, which is why validation never accepted a cyclic graph --
+but a vertex reached first through one branch is never re-entered from another,
+so 18% of the graphs whose complete cycle set fits under the cap lost at least
+one distinct cycle. On a three-node complete graph it reported 3 of the 5
+cycles. The user fixes what is shown, resubmits, and only then sees the next one:
+the same one-per-submission defect that multi-stage validation already removed.
+Johnson's enumeration is complete by construction, and the re-measurement shows
+zero missed cycles on the same corpus.
+
+The cost is Johnson's per-root SCC phase before the bounded circuit: on the
+500-node shape that is one giant component with only ten cycles, p99 rises from
+2.54 to 12.12 ms (4.8x) because every root does a reachability pass over its
+component. That is still 4.1x inside the 50 ms criterion, and the acyclic shapes
+stay at 1.2-2.0 ms. The dense case is 0.1 ms because the cap stops the
+enumeration after ten cycles, which is the bound doing its job.
+
+**Decision: KEEP, with the enumeration replaced.** The bounded, canonical list
+is the right product shape; the global-visited DFS was not a correct way to fill
+it. The enumeration is now Johnson's algorithm, its output is complete up to the
+cap, and the test is the regression guard: a detector that misses a distinct
+cycle under the cap, reports a cycle that does not exist, or crosses the 50 ms
+p99 budget at 500 nodes fails it.

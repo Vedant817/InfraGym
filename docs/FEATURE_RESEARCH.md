@@ -119,13 +119,16 @@ certain of are marked **(verify)**; no URLs were invented.
 
 ### 2.2 Cycle detection
 - **Where:** `services/graph-compiler` -- `CycleDetector`.
-- **What:** iterative DFS finds back-edge cycles, canonicalises each (rotation +
-  direction), de-duplicates them and reports at most 10.
+- **What:** Johnson's algorithm enumerates elementary cycles exactly once, bounded
+  at 10: whole-graph SCCs are computed once (Kosaraju), and for each root the
+  search is confined to its component and to vertices ranked at or after it,
+  pruned with a blocked set. Each reported cycle starts at its smallest member,
+  so the output is canonical and deterministic.
 - **Alternatives:** Tarjan's SCC algorithm (1972) detects cyclic components in
   O(V+E) but does not name a path; Johnson's algorithm (1975) enumerates every
   elementary cycle, which is exponential in a dense graph; JGraphT offers both.
-  The current code is deliberately between them: one actionable cycle list,
-  bounded output.
+  The current code is Johnson bounded at ten reports: complete up to the cap,
+  one actionable list.
 - **Research:** Tarjan, *Depth-first search and linear graph algorithms* (1972);
   Johnson, *Finding all the elementary circuits of a directed graph* (1975).
 - **Benchmark:** dense worst case (e.g. 30 nodes with cyclomatic number 50) and
@@ -134,8 +137,17 @@ certain of are marked **(verify)**; no URLs were invented.
   complete set (must be a subset, must contain every distinct cycle up to the
   cap). Criterion: no hang on the dense case (bounded by the cap) and p99 under
   50 ms at 500 nodes.
-- **Decision: KEEP** -- detection is linear, output is bounded and canonical;
-  full enumeration is not what a user needs to fix a cycle.
+- **Decision: KEEP** -- benchmarked (`CycleDetectionBenchmarkTest`; full table in
+  `docs/BENCHMARKS.md` 15). The measurement falsified the old claim that the DFS
+  found every cycle: of 454 small graphs whose complete set fits under the cap,
+  83 were reported incompletely (196 distinct cycles missed), because a global
+  visited set never re-enters a shared vertex -- a three-node complete graph
+  reported 3 of 5. The enumeration is now Johnson's, complete by construction;
+  re-measured, the same corpus misses nothing, and at 500 nodes p99 is 1.2 ms
+  (chain), 2.0 ms (2 000-edge DAG) and 12.1 ms (one giant component with ten
+  cycles) against the 50 ms criterion. The worst shape costs 4.8x the old DFS
+  because of the per-root reachability pass, still with 4.1x headroom. Bounded
+  output remains the product decision; completeness up to the cap was affordable.
 
 ### 2.3 Topological scheduling
 - **Where:** `services/graph-compiler` -- `TopologicalSorter`.
