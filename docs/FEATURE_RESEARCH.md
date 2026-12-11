@@ -504,9 +504,22 @@ certain of are marked **(verify)**; no URLs were invented.
   that the summary's p99 equals the merged window distribution's p99. Criterion:
   accounting residual within one request and summary/window percentiles
   identical.
-- **Decision: KEEP** -- the identity is proven over generated totals and the
-  summary is the deterministic evaluator's only input, so inconsistency there
-  would poison every score.
+- **Decision: KEEP** -- benchmarked (`SummaryAccountingBenchmarkTest`; full
+  table in `docs/BENCHMARKS.md` 23), with `SimulationAccountingPropertyTest`
+  still green. On a maximum-shape run (500 components x 9 metrics x 60 ticks,
+  270 000 samples) the summary's P50/P95/P99 equal the merged window
+  distribution for all 500 components (0 mismatches of any percentile), and the
+  merged windows equal a plain sort of the raw corpus, so the windows partition
+  the run. All 2 000 carried window aggregates match their windows' counts,
+  tick ranges and latency-only percentiles. The accounting warning flips exactly
+  at the documented one-request tolerance: residual 0 and 1 reconcile silently,
+  residual 2 does not and is warned. One measured bound: at this shape the
+  summary carries 2 000 of 27 000 window aggregates (7.4%, `MAX_SUMMARY_WINDOWS`)
+  with a caveat on the record -- the per-component percentiles come from the
+  roll-up, not that capped list, so this is a stated limit, not a defect. The
+  identity is now measured end to end as well as proven over generated totals,
+  and the summary is the deterministic evaluator's only input, so inconsistency
+  there would poison every score.
 
 ---
 

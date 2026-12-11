@@ -1482,3 +1482,81 @@ pipeline's shared partition and restarted tick clocks do not fit. The test is th
 regression guard: a window closed on the wrong high-water mark, a reorder that
 changes a published field, or a refusal that stops being counted fails it.
 
+## 23. Whole-run summary: per-component percentiles against the merged windows and the accounting identity
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/telemetry-aggregator -am \
+  -Dtest=SummaryAccountingBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`SummaryAccountingBenchmarkTest` replays one run at the engine's maximum shape --
+500 components x 9 metrics x 60 ticks = 270 000 samples, the same seeded corpus
+family as section 22 -- through the production `RunAggregation`, applies a
+terminal lifecycle event, drains the remaining windows exactly as
+`TelemetryConsumer.finish` does, and publishes the summary with the real
+`AggregatePublisher` through a mocked `KafkaTemplate`. The summary is read back
+from the JSON it would have put on the wire, so the projection and the contract's
+round trip are both exercised. No timing is reported because the entry's
+benchmark plan asks for none; its criterion is equality.
+
+For every component, the summary's P50/P95/P99 are compared with two independent
+computations: the merge of that component's closed windows (the production
+`mergeInto`, checked against the roll-up that claims to fold them), and a plain
+sort of its raw latency samples straight from the corpus (no production code in
+the path). The second equals the first exactly when the windows partition the
+run, so a sample lost or duplicated between `accept()` and `drain()` fails it.
+Every carried window aggregate is also compared with its own window's
+distribution, including the rule that non-latency metrics publish no percentile
+rather than a meaningless one. Three representative rows of the 500:
+
+| component | samples | raw p99 | merged-window p99 | summary p99 | match |
+| --- | --: | --: | --: | --: | :-- |
+| node-0 | 60 | 44.832 | 44.832 | 44.832 | yes |
+| node-1 | 60 | 44.595 | 44.595 | 44.595 | yes |
+| node-10 | 60 | 44.629 | 44.629 | 44.629 | yes |
+
+Across all 500 components: 0 P50 mismatches, 0 P95, 0 P99, 0 partition
+mismatches (30 000 latency samples). All times in milliseconds.
+
+| windows published | carried on the summary | cap | carried latency-shaped | projection mismatches |
+| --: | --: | --: | --: | --: |
+| 27 000 | 2 000 | 2 000 | 223 | 0 |
+
+The accounting half submits three terminal events through the same run and
+checks the summary's totals against them. `residual` is
+`offered - (served + failed + queued)`; one request is the documented tolerance
+in `RunAggregation.reconciles()`.
+
+| case | offered | served | failed | queued | residual | reconciles | warning |
+| --- | --: | --: | --: | --: | --: | :-- | :-- |
+| exact | 17 260 | 15 607 | 0 | 1 653 | 0 | yes | no |
+| residual 1 | 1 000 | 600 | 100 | 299 | 1 | yes | no |
+| residual 2 | 1 000 | 600 | 100 | 298 | 2 | no | yes |
+
+**Reading.** The summary's per-component percentiles are the merged window
+distribution exactly, for all 500 components and all three percentiles -- not the
+last window's, not an average of window percentiles -- and the merged windows are
+the raw corpus, so nothing is lost or double-counted on the way. The carried
+window aggregates are their windows' own counts, tick ranges and (latency-only)
+percentiles. The accounting identity flips exactly at the documented boundary:
+residual 1 still reconciles and warns nothing, residual 2 does not and the
+summary says so on the record. At the maximum shape the summary carries exactly
+one caveat, the window cap: only 2 000 of 27 000 window aggregates fit
+(`MAX_SUMMARY_WINDOWS`), which is a stated bound rather than a defect -- the
+per-component percentiles come from the roll-up, not from that capped list --
+but it does mean the evaluator's per-window tools see 7.4% of a maximum-shape
+run's windows. The same run with a non-reconciling residual carries two warnings.
+The headline `Totals.p99LatencyMs` is asserted to be the worst component P99
+(`worstNodeP99()`), which is what its Javadoc documents.
+
+**Decision: KEEP.** Both claims in the entry's plan hold on the maximum shape:
+summary and merged-window percentiles are identical, and the residual is within
+one request exactly when the run reconciles. The summary is the deterministic
+evaluator's only input, and its per-component figures are now pinned to the
+windows they claim to fold. The test is the regression guard: a summary built
+from the last window, a roll-up that drops or duplicates a sample, a window
+projection that publishes a rate's P99, or a warning that stops flipping at the
+one-request boundary fails it.
+
