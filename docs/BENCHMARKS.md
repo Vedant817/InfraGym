@@ -607,4 +607,66 @@ measured.
   and `withoutAConfiguredSecretNothingIsAuthenticated`. No unauthenticated pass
   is expected by any of them.
 
+## 11. Failure injection: category, count, determinism and blast radius over generated topologies
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/simulation-engine -am \
+  -Dtest=FailureInjectionPropertyTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`FailureInjectionPropertyTest` generates 1 000 topologies from a fixed seed --
+one to twenty nodes, each type drawn from all of `NodeType`, random acyclic
+edges at 30% density -- and for every `ScenarioType` and two seeds (1 and 42)
+checks the failure plan against expectations derived independently of the
+injector: the failed node's category (a cache is storage by `NodeType` but not
+for a database scenario), the count rule `min(N, max(1, ceil(fraction * N)))`
+for N resolved targets, the reachability closure recomputed from the edge list
+(and `blastRadius` = distinct direct dependents), same-seed plan equality, and
+that `FailureTarget.NONE` and an empty graph fail nothing. The corpus is also
+asserted to cover every `NodeType` and, for every injecting scenario, at least
+one graph each with 0, 1 and N>1 matching nodes.
+
+Table over 1 000 graphs x 2 seeds per scenario. Matching = non-observability
+nodes of the scenario's category, summed over the 2 000 runs; failed = planned
+failures, summed; widened = runs where the category matched nothing and the
+plan widened to other components:
+
+| scenario | runs | matching nodes | failed nodes | widened runs | violations |
+| --- | --: | --: | --: | --: | --: |
+| normal | 2 000 | 0 | 0 | 0 | 0 |
+| traffic_spike | 2 000 | 0 | 0 | 0 | 0 |
+| flash_sale | 2 000 | 0 | 0 | 0 | 0 |
+| traffic_drop | 2 000 | 0 | 0 | 0 | 0 |
+| service_failure | 2 000 | 4 530 | 2 050 | 332 | 0 |
+| database_overload | 2 000 | 3 092 | 2 322 | 558 | 0 |
+| cache_failure | 2 000 | 1 476 | 2 560 | 1 032 | 0 |
+| kafka_consumer_failure | 2 000 | 1 576 | 2 472 | 976 | 0 |
+| network_degradation | 2 000 | 3 116 | 2 230 | 514 | 0 |
+| region_failure | 2 000 | 3 092 | 2 592 | 558 | 0 |
+| total | 20 000 | 16 882 | 14 226 | 3 970 | 0 |
+
+**Reading.** Zero violations across 20 000 plans: every plan's count is the
+ceiling rule, every failed node is in the scenario's category whenever the
+graph has one, every blast radius equals the independently computed closure,
+and the same seed reproduces the ordered plan. For the 3 970 widened runs the
+failed-node total can exceed the matching-node total (`cache_failure` 2 560 vs
+1 476; `kafka_consumer_failure` 2 472 vs 1 576): the injector deliberately
+widens to interior components when the requested category is absent, so those
+runs still fail something and the count is taken over the widened set. That is
+also the one place where the research matrix's original wording -- "no failure
+when none match (with a warning)" -- was wrong about the code: a graph with no
+database still gets a `database_overload` failure, because a run labelled as a
+database test that broke nothing measures nothing. The only 0-matching case
+that fails nothing is a graph of observability nodes alone (nothing a caller
+could observe), and the injector returns an empty plan rather than throwing.
+`FailureInjectorTest.widensWhenNothingMatches` pins the same contract by hand.
+
+**Decision: KEEP.** The plan is deterministic and its category, count and
+blast-radius rules hold on every generated topology, so the decision stays as
+the matrix records it. The property test is now the regression guard: a change
+to selection, rounding or propagation fails with the graph's node types and
+edges in the message.
+
 

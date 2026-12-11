@@ -277,15 +277,22 @@ certain of are marked **(verify)**; no URLs were invented.
   plan), which real chaos tools cannot promise.
 - **Research:** Basiri et al., *Chaos Engineering* (IEEE Software, 2016);
   *Principles of Chaos Engineering* (2019) **(verify year/venue)**.
-- **Benchmark:** for every scenario that injects failures, assert on graphs with
-  0, 1 and N matching nodes: no failure when none match (with a warning), exactly
-  `ceil(fraction * N)` targets otherwise, blast radius equals the reachability
-  closure, and two runs with the same seed produce identical plans
-  (`FailureInjectorTest` already covers the seed). Criterion: 100% invariant
-  holds across generated graphs.
+- **Benchmark:** `FailureInjectionPropertyTest` runs every scenario x seed over
+  1 000 generated topologies (1-20 nodes, every `NodeType`, random acyclic edges)
+  and asserts on graphs with 0, 1 and N matching nodes: failed nodes stay inside
+  the scenario's category whenever it matches anything, exactly
+  `min(N, max(1, ceil(fraction * N)))` of the N resolved targets fail,
+  `affectedNodeIds` equals the edge-list reachability closure and `blastRadius`
+  the direct dependents, the same seed reproduces the ordered plan (another seed
+  may differ), and `FailureTarget.NONE` or an empty graph fails nothing. Criterion:
+  100% invariant holds across generated graphs. Result: 20 000 plans, zero
+  violations (table in `docs/BENCHMARKS.md` 11).
 - **Decision: KEEP** -- deterministic, derived propagation is exactly what a
-  scoring platform needs; richer failure modes are an EVALUATE only if scenarios
-  demand them.
+  scoring platform needs, and the property test holds it on 20 000 generated
+  plans. One recorded correction: when no node matches the requested category the
+  injector deliberately widens to interior components (entry points last) rather
+  than failing nothing, so the benchmark asserts that contract instead of an
+  empty plan. Richer failure modes are an EVALUATE only if scenarios demand them.
 
 ### 3.5 Run execution and resource bounds
 - **Where:** `services/simulation-engine` -- `SimulationRunService`,
