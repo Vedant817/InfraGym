@@ -239,8 +239,17 @@ certain of are marked **(verify)**; no URLs were invented.
   every node type gets non-empty capacity/latency from the registry. Fuzz with an
   unknown node type and assert a compile error, never a silent default. Criterion:
   p99 under 20 ms at 500 nodes and zero silent defaults.
-- **Decision: KEEP** -- the fail-loud rule (unknown type is an error) is the
-  correct contract for the last stage before simulation.
+- **Decision: KEEP** -- benchmarked (`DagCompilationBenchmarkTest`; full table in
+  `docs/BENCHMARKS.md` 19). At the legal maximum (500 nodes, 2 000 edges, every
+  node type, one override per routing slot) a full compile takes 6.42 ms at p50
+  and 10.80 ms at p99 against the 20 ms criterion (14.83 ms worst run; the
+  module-suite repeat measured p99 11.84). The "zero silent defaults" half found
+  one: `CLIENT` had no registry entry, so a client node compiled with empty
+  capacity and latency and -- being an entry point -- pinned the whole design at
+  the simulator's 1 rps floor; the registry now declares it, and the benchmark
+  asserts coverage over `NodeType.values()` so an absent type fails there rather
+  than passing vacuously. An unknown node type still fails compilation with the
+  node and type named, and every override still reaches its declared slot.
 
 ---
 

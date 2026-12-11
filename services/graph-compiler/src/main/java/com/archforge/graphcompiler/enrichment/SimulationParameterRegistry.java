@@ -19,6 +19,21 @@ public class SimulationParameterRegistry {
     }
 
     private void initializeRegistry() {
+        // The origin of every request. It is an entry point (NodeType.canBeEntryPoint),
+        // so the workload generator puts it on the bottleneck path: with no entry here,
+        // NodeCharacteristics floors it at 1 rps and the whole design is simulated at
+        // that floor. Its rate is therefore no lower than the fastest server type's --
+        // a client must never be the bottleneck -- and its latency is one network hop
+        // to the edge.
+        registry.put(NodeType.CLIENT, SimulationParameters.builder()
+                .capacity(Map.of("requestsPerSecond", 100000.0, "connections", 10000.0))
+                .latency(Map.of("p50Ms", 1.0, "p95Ms", 5.0, "p99Ms", 10.0))
+                .throughput(Map.of("requestsPerSecond", 100000.0))
+                .properties(Map.of("timeoutMs", 30000, "retryCount", 3))
+                .failureModes(List.of("network-timeout", "connection-refused"))
+                .recoveryTimeMs(5000)
+                .build());
+
         registry.put(NodeType.SERVICE, SimulationParameters.builder()
                 .capacity(Map.of("requestsPerSecond", 1000.0, "cpuCores", 2.0, "memoryMb", 512.0))
                 .latency(Map.of("p50Ms", 20.0, "p95Ms", 100.0, "p99Ms", 200.0))

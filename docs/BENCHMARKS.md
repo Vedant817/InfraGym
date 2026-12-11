@@ -1194,3 +1194,63 @@ mechanism was justified by the numbers. The tests are the regression guards: a
 dropped revision predicate, a stale post-image, a merge instead of a refusal, or
 a p95 over 250 ms fails them.
 
+## 19. DAG compilation: cost at the legal limit and no silently defaulted node type
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/graph-compiler -am \
+  -Dtest=DagCompilationBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`DagCompilationBenchmarkTest` drives the production `DagCompiler` over
+`GraphEnrichmentPipeline` (`NodeEnricher` + `GraphMetadataGenerator`) reading
+`SimulationParameterRegistry`, on a topology at the legal maximum: 500 nodes and
+exactly 2 000 edges. Node types cycle through every `NodeType` value, so the
+registry is asked for each one, and every node carries one override per routing
+slot (`requestsPerSecond`, `p99Ms`, `maxThroughputRps`, `retryCount`) plus
+`recoveryTimeMs`, so every branch of the merge runs. Edges only point forward, so
+the graph is a DAG and the builder rejects none. The graph is built, sorted and
+measured once outside the timed region -- those stages have their own entries --
+then compiled 200 times for warmup and 1 000 times for the percentiles;
+nearest-rank, all times in milliseconds.
+
+| topology | nodes | edges | p50 | p95 | p99 | max |
+| --- | --: | --: | --: | --: | --: | --: |
+| maximum legal | 500 | 2 000 | 6.415 | 9.082 | 10.796 | 14.826 |
+
+The full module suite repeated the measurement at p50 7.809 / p95 10.757 /
+p99 11.842 / max 15.367 ms: run-to-run noise on the shared machine, same
+conclusion.
+
+**Reading.** p99 is 10.8 ms against the entry's 20 ms criterion -- 1.85x
+headroom, with the worst single compile at 14.8 ms -- so the last stage before
+simulation is not near a cost cliff at the limits. The other half of the
+criterion, zero silent defaults, is where the measurement found something.
+`SimulationParameterRegistry` had no entry for `CLIENT`: `getParameters` answered
+`SimulationParameters.empty()`, so a client node compiled with empty capacity and
+latency maps. The existing `everyRegistryKeyIsRoutable` test cannot see that --
+it walks the registry's declared keys, and an absent type has none to fail on.
+`CLIENT` is also an entry point (`NodeType.canBeEntryPoint`), so
+`WorkloadGenerator`'s bottleneck path includes it and `NodeCharacteristics`
+floors it at 1 rps / 1 ms: any design containing a client node was simulated at
+1 rps, whatever the rest of it declared. The registry now declares `CLIENT`
+(origin rate 100 000 rps, one-hop latency, timeout/retry properties, its failure
+modes), and the benchmark asserts coverage over `NodeType.values()` rather than
+over the registry, so the next missing type fails there instead.
+
+The same compile also proves the routing half of "no silent defaults": on all
+500 nodes `requestsPerSecond` lands in capacity, `p99Ms` in latency,
+`maxThroughputRps` in throughput, `retryCount` keeps its value in properties,
+`recoveryTimeMs` reaches its dedicated field, and none of the routed keys is left
+behind in `properties`. The unknown-type counterexample is pinned separately: a
+node typed `quantum_flux_capacitor` makes `DagCompiler.compile` throw a
+`CompilationException` naming both the node and the type, never a defaulted node.
+
+**Decision: KEEP.** The fail-loud contract holds and the compile is cheap at the
+maximum: p99 10.8 ms against 20 ms. No alternative was adopted -- the one change
+is the missing registry entry, which is a defect the criterion named, not a
+different design. The benchmark is the regression guard: a type without
+capacity or latency, an override that stops being routed, or a p99 over 20 ms
+fails it.
+
