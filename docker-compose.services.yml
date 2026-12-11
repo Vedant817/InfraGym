@@ -10,6 +10,17 @@
 #
 # Credentials are required, never defaulted. A stack that starts with admin/admin
 # is how a "local only" deployment ends up exposed on a laptop in a café.
+#
+# JVM sizing: the image default (infrastructure/docker/Dockerfile.service) is
+# MaxRAMPercentage=75 with no cap, which means each JVM sizes itself to 75% of
+# whatever the container can see -- 1.39 GiB on the ~1.86 GiB Docker VM, and
+# effectively unbounded on a bigger host. Every service here overrides
+# JAVA_TOOL_OPTIONS with an explicit -Xmx instead, and carries a mem_limit, so a
+# runaway service is killed at its own ceiling instead of taking the VM (or the
+# node) down with it. UseG1GC is pinned because the JVM silently switches to
+# Serial GC below a 1792m container limit; pinning keeps the collector the fleet
+# runs today while only the ceiling changes. The measured basis for each number
+# is in docs/OPERATIONS.md ("Resource sizing").
 
 name: archforge
 
@@ -36,9 +47,14 @@ services:
         PORT: 8081
     ports:
       - "${GRAPH_COMPILER_PORT:-8081}:8081"
+    # 512m heap: compiles up to 500 nodes / 2000 edges with 4MB JSON bodies,
+    # against a 30MB idle live set. 768m total leaves ~256m for metaspace,
+    # code cache and ~200 Tomcat threads.
+    mem_limit: 768m
     environment:
       <<: *kafka-env
       SERVER_PORT: 8081
+      JAVA_TOOL_OPTIONS: "-Xms64m -Xmx512m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Duser.timezone=UTC -Djava.security.egd=file:/dev/urandom"
       SECURITY_ENABLED: "true"
       COMPILE_USER: ${COMPILE_USER:?set COMPILE_USER and COMPILE_PASSWORD in .env}
       COMPILE_PASSWORD: ${COMPILE_PASSWORD:?set COMPILE_USER and COMPILE_PASSWORD in .env}
@@ -59,9 +75,16 @@ services:
         PORT: 8082
     # No host port: it is a Kafka worker, reached by no client, and publishing
     # one would make `--scale simulation-engine=4` fail on a port collision.
+    #
+    # 768m heap: the heaviest service. It may hold a 200k-sample telemetry
+    # buffer plus 200 retained run outcomes (each with a graph and per-node
+    # latency distributions), on top of a 26MB idle live set and two worker
+    # threads. 1024m total leaves ~256m of non-heap.
+    mem_limit: 1024m
     environment:
       <<: *kafka-env
       SERVER_PORT: 8082
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx768m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Duser.timezone=UTC -Djava.security.egd=file:/dev/urandom"
     depends_on:
       kafka:
         condition: service_healthy
@@ -76,9 +99,14 @@ services:
         PORT: 8083
     ports:
       - "${TELEMETRY_AGGREGATOR_PORT:-8083}:8083"
+    # 512m heap: holds up to 256 in-flight run accumulators (closed windows are
+    # kept per series for the roll-up) and 256 parked terminals, against a 26MB
+    # idle live set. Second-heaviest service; 768m total leaves ~256m.
+    mem_limit: 768m
     environment:
       <<: *kafka-env
       SERVER_PORT: 8083
+      JAVA_TOOL_OPTIONS: "-Xms128m -Xmx512m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Duser.timezone=UTC -Djava.security.egd=file:/dev/urandom"
     depends_on:
       kafka:
         condition: service_healthy
@@ -93,9 +121,14 @@ services:
         PORT: 8084
     ports:
       - "${AI_EVALUATOR_PORT:-8084}:8084"
+    # 384m heap: at most three self-consistency model responses (2000 tokens
+    # each) are held at once; the rest is a 25MB idle live set and cached-pool
+    # threads that are abandoned at timeout. 640m total leaves ~256m.
+    mem_limit: 640m
     environment:
       <<: *kafka-env
       SERVER_PORT: 8084
+      JAVA_TOOL_OPTIONS: "-Xms64m -Xmx384m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Duser.timezone=UTC -Djava.security.egd=file:/dev/urandom"
       # Optional: without a key the evaluator degrades to its arithmetic
       # assessment instead of failing the run.
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -114,8 +147,13 @@ services:
         PORT: 8086
     ports:
       - "${CANVAS_SESSION_PORT:-8086}:8086"
+    # 256m heap: the smallest service. Session state lives in Valkey; the JVM
+    # keeps only WebSocket sessions and their small messages, on a 24MB idle
+    # live set. 512m total leaves ~256m.
+    mem_limit: 512m
     environment:
       SERVER_PORT: 8086
+      JAVA_TOOL_OPTIONS: "-Xms64m -Xmx256m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Duser.timezone=UTC -Djava.security.egd=file:/dev/urandom"
       ARCHFORGE_VALKEY_HOST: valkey
       ARCHFORGE_VALKEY_PORT: 6379
     depends_on:
@@ -170,9 +208,16 @@ services:
         PORT: 8080
     ports:
       - "${API_GATEWAY_PORT:-8080}:8080"
+    # 384m heap: a reactive router that retains no run state and idles at a
+    # 35MB live set; the heap is headroom for in-flight request bodies across
+    # the Netty event loops. 640m total leaves ~256m of non-heap (the measured
+    # floor here is the highest of the fleet: code cache, symbols, direct
+    # buffers and 24-core Netty threads).
+    mem_limit: 640m
     environment:
       <<: *kafka-env
       SERVER_PORT: 8080
+      JAVA_TOOL_OPTIONS: "-Xms64m -Xmx384m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -Duser.timezone=UTC -Djava.security.egd=file:/dev/urandom"
       ARCHFORGE_VALKEY_HOST: valkey
       ARCHFORGE_VALKEY_PORT: 6379
       GRAPH_COMPILER_URL: http://graph-compiler:8081
