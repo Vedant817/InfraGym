@@ -437,3 +437,75 @@ websearch_to_tsquery('english', q)` with the trigram `LIKE` and orders by
 measured latency cost, and the column is additive: existing inserts and the
 tag/status/author filters keep working unchanged.
 
+## 9. Frontend: LCP and duplicate in-flight requests
+
+Reproduce with:
+
+```bash
+# Production build of the frontend on the host; the API gateway stays in compose.
+cd frontend && npm run build
+PORT=3210 HOSTNAME=127.0.0.1 API_GATEWAY_URL=http://localhost:8080 \
+  node .next/standalone/server.js
+
+# In another shell, signed in as a real account, three runs per page.
+FRONTEND_URL=http://localhost:3210 \
+ARCHFORGE_USER=... ARCHFORGE_PASSWORD=... \
+  node infrastructure/loadtest/frontend-lcp.mjs
+```
+
+`frontend-lcp.mjs` launches headless Chrome (`--headless
+--force-device-scale-factor=1 --window-size=1440,900`), drives it over CDP with
+Node's built-in WebSocket, signs in through the same-origin proxy
+(`POST /api/v1/auth/login`) and writes the session exactly as
+`session-store.ts` does (`archforge.session` holds JSON with the Bearer token
+and username). Per page it records the navigation timings and the last Largest
+Contentful Paint entry from a `PerformanceObserver` injected with
+`Page.addScriptToEvaluateOnNewDocument`, and counts a duplicate as a URL
+requested again while the first request is still pending
+(`Network.requestWillBeSent` against `loadingFinished`/`loadingFailed`).
+
+The frontend is served from the host, not from `archforge-frontend-1`, because
+Docker Desktop's Windows port proxy stalls a fresh connection for ~30 s
+(section 2's outliers) and a stalled chunk would be recorded as LCP. API calls
+still cross to the gateway through the Docker hop, which is why the sign-in
+step retries like the app does. Two independent rounds, three runs per page,
+browser cache cleared before each run; all times in milliseconds.
+
+| Page | LCP runs, round 1 | Median | LCP runs, round 2 | Median | DCL / load, six-run median | Duplicate in-flight |
+| --- | --- | --: | --- | --: | --: | --: |
+| `/` | 44 / 120 / 200 | 120 | 40 / 44 / 152 | 44 | 22 / 51 | 0 of 6 runs |
+| `/problems` | 36 / 40 / 48 | 40 | 36 / 72 / 92 | 72 | 24 / 50 | 0 of 6 runs |
+| `/problems/url-shortener` | 132 / 152 / 720 | 152 | 140 / 160 / 236 | 160 | 36 / 56 | 0 of 6 runs |
+| `/profile` | 44 / 136 / 136 | 136 | 124 / 172 / 180 | 172 | 21 / 48 | 0 of 6 runs |
+
+Zero duplicate in-flight requests on every URL of every run, and zero repeats
+(the same URL fetched again after the first finished). The account is the
+bootstrap admin: the catalog is seeded, it had three designs created for this
+run, and no scored runs, so the profile tables are empty.
+
+**Reading.** Every page is far under the 2.5 s criterion: the worst median is
+172 ms and the worst single run 720 ms, whose 496 ms DCL is the problem-detail
+API call on a cold connection rather than render work. The resources per page
+are all distinct URLs -- `/` loads designs + scenarios, `/problems` the catalog
++ stats, `/problems/url-shortener` the problem + leaderboard + discussion,
+`/profile` the profile + the editor's `/auth/me` -- so there is no duplicate
+request for a cache to remove. The hook's remaining gap is that it has no
+cross-component cache: if a page ever mounts two consumers of one resource,
+both would fetch. That is hypothetical today, not measured.
+
+**React Flow warning.** In `next dev` under React 19 StrictMode,
+`/designs/{id}` logs `[React Flow]: It looks like you've created a new
+nodeTypes or edgeTypes object...` twice; the production build logs nothing.
+The object is already hoisted: `const nodeTypes = { component: ComponentNode }`
+is module scope in `SystemDesignCanvas.tsx`, outside the component.
+`@reactflow/core`'s `useNodeOrEdgeTypes` warns when the key set equals the
+previous `useMemo` result, and StrictMode deliberately double-invokes that memo
+on mount, so any `nodeTypes` object warns in development. Memoizing further
+cannot silence it; the library upgrade already tracked in
+`FEATURE_RESEARCH.md` §9.3 is the real fix.
+
+**Decision: KEEP.** The custom hook already meets the entry's criterion on the
+four main pages, so TanStack Query's dedupe would remove nothing that was
+measured. Revisit when a page mounts two consumers of the same resource.
+
+

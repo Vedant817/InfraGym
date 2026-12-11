@@ -853,9 +853,13 @@ certain of are marked **(verify)**; no URLs were invented.
   `/profile`: LCP, TBT, request count per page, duplicate in-flight requests.
   Criterion: LCP under 2.5 s on the lab profile and no duplicate request for the
   same resource within a page load; if duplicates exist, TanStack Query wins.
-- **Decision: EVALUATE** -- the custom hook is small and correct, but it
-  re-fetches shared data per component and offers no cache; that is precisely
-  what TanStack Query exists for.
+- **Decision: KEEP** -- benchmarked (`docs/BENCHMARKS.md` 9): on `/`,
+  `/problems`, `/problems/url-shortener` and `/profile`, LCP medians are
+  44-172 ms against the 2.5 s criterion and there is not one duplicate in-flight
+  request across 24 page loads -- each component's resource is a distinct URL,
+  so nothing is fetched twice. TanStack Query's dedupe would have nothing to
+  remove that was measured. The hook still has no cross-component cache;
+  revisit this the first time a page mounts two consumers of the same resource.
 
 ### 9.2 Submission polling and result views
 - **Where:** `frontend/lib/use-submission.ts`,
