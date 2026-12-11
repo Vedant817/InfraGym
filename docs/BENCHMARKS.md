@@ -1325,3 +1325,85 @@ nothing was changed. The test is the regression guard: a registry entry that
 drops a rate or latency key, a lookup that stops seeing one, or a new
 `NodeType` with no derived row fails it with the type named.
 
+## 21. Run execution: K concurrent runs through the worker pool, wall time, queue wait and caps
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/simulation-engine -am \
+  -Dtest=RunExecutionBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`RunExecutionBenchmarkTest` drives the production `SimulationRunService` on the
+real `SimulationExecutorConfig` pool (2 worker threads, queue 8 -- the defaults)
+over one fixed graph: 500 nodes, 2 000 edges, the legal maximum, run for 60
+simulated seconds at 1 s ticks. That emits **235 020 telemetry samples per run**,
+identical every run because the engine is deterministic. The publishers are
+recorders and the telemetry sender is an in-memory counter, so no broker is
+involved -- which is also the most favourable case for publication, since the
+production sender serialises every sample to JSON and awaits each batch.
+
+Every round runs one solo run, one burst of K = workers runs and one burst of
+K = 2 x workers, so all three phases are sampled in the same machine state (the
+reason `GraphMetricsBenchmarkTest` alternates its sizes). 20 rounds: 20 solo
+runs, 40 at K = 2, 80 at K = 4. Wall time starts when a worker picks the run up;
+queue wait is submission to that start. Percentiles nearest-rank, all times in
+milliseconds.
+
+| phase | runs | p50 | p95 | max | p95 queue wait | p95 / solo |
+| --- | --: | --: | --: | --: | --: | --: |
+| solo | 20 | 81.9 | 120.0 | 123.8 | 0.2 | 1.00x |
+| K = 2 | 40 | 173.5 | 214.9 | 237.5 | 0.2 | 1.79x |
+| K = 4 | 80 | 168.9 | 248.4 | 299.7 | 248.0 | 2.07x |
+
+A repeat run measured 1.83x (K = 2) and 2.02x (K = 4).
+
+Where the time goes -- `publicationPathIsWhereWorkerScalingGoes`, 10 runs per
+thread on the same graph, wall time:
+
+| observer | solo (10 runs) | pair (20 runs) | speedup |
+| --- | --: | --: | --: |
+| noop | 216.1 | 217.3 | 1.99x |
+| create event | 300.6 | 332.6 | 1.81x |
+| create + publish | 871.0 | 1 576.0 | 1.11x |
+
+Speedup is `2 x solo / pair`: 2.0 is perfect scaling, 1.0 is none. A repeat
+measured 1.85x (noop), 1.77x (create) and 1.07x (publish).
+
+**Reading.** The caps hold on all 140 runs: every one reached COMPLETED and none
+was abandoned, rejected or failed; every run published `telemetryComplete` with
+zero dropped samples; its emitted count equals what the sender accepted and is
+under `maxSamplesPerRun`; and every run executed the 60 ticks it asked for. The
+clamp is exercised separately: a 600-tick request executes 444
+(= 2 000 000 / (500 x 9)) ticks, reports `truncated`, and still completes. With
+as many runs as workers the p95 queue wait is 0.2 ms -- the pool starts them
+immediately -- and at twice the workers it is one run time, as the queue implies.
+
+The matrix's 1.5x wall-time criterion is **not met**: 1.79-2.07x in this run,
+1.66-2.14x across every run of the harness. The pool is not why. The bisect
+repeats one run with three observers, and the only one that stops scaling is
+publication: the simulator's arithmetic is 1.99x with a peer (2.0 is perfect),
+building the event 1.81x, publishing it 1.11x. Publication is also most of the
+work -- of a solo run's ~87 ms, 22 ms is simulation, 8 ms event creation and 57 ms
+publication -- because all 235 020 samples cross one bounded queue into one drain
+thread. Two workers therefore queue behind one publication path: throughput is
+flat (2 runs per 173 ms is the runs/s of 1 per 82 ms) and each run's p95 includes
+its peer's samples. That is the trade the publisher documents (one queue per
+process, one partition per run, a process-wide flush barrier); the alternatives
+the entry researches -- virtual threads or Reactor for the worker pool -- do not
+touch it, so none was adopted.
+
+Per-run publication (with per-run flush accounting) is the measured lever if the
+limit ever matters. A striped counter for the in-flight count was tried: it
+lowered the publication cost in isolation but did not move the run ratio beyond
+this machine's noise, so it was reverted rather than kept on a hunch.
+
+**Decision: KEEP.** The pool's contract is validated where it is testable --
+immediate dispatch up to its worker count, bounded queueing beyond it,
+caller-runs overflow, no abandoned run, every cap held -- and the concurrency
+ceiling is the single telemetry publication path, not the pool. The test is the
+regression guard: a run that is abandoned, drops a sample, exceeds its tick or
+sample cap, queues at K = workers, or scales worse than the shared-publication
+envelope (3.0x p95) fails it, and the bisect fails if the simulator itself stops
+scaling.
+

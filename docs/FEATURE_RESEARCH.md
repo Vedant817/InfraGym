@@ -403,8 +403,20 @@ certain of are marked **(verify)**; no URLs were invented.
   wait, and that no run exceeds its sample or tick cap. Criterion: p95 wall time
   within 1.5x of the single-run time up to K workers and no abandoned run at the
   default caps.
-- **Decision: KEEP** -- the bounds are security-relevant and the ordering
-  contract is explicitly documented.
+- **Decision: KEEP** -- benchmarked (`RunExecutionBenchmarkTest`; full table in
+  `docs/BENCHMARKS.md` 21). The caps hold on every run at the legal maximum
+  (500 nodes, 60 ticks, 235 020 samples per run): no run was abandoned,
+  rejected or failed, none dropped a sample, and the sample ceiling clamps a
+  600-tick request to 444 ticks without abandoning it. The pool dispatches
+  immediately up to its worker count (p95 queue wait 0.2 ms) and queues one
+  run time beyond it. The 1.5x wall-time criterion is **not met**: two or four
+  concurrent runs take 1.66-2.14x a solo run, and the bisect shows why -- the
+  simulator itself scales 1.85-1.99x with a peer and event creation
+  1.77-1.81x, but publication only 1.07-1.11x, because every sample crosses
+  one bounded queue into one drain thread. Virtual threads or Reactor would
+  not change that, so no alternative was adopted; per-run publication is the
+  measured lever if it ever matters. The test guards the caps, the immediate
+  dispatch and the shared-publication envelope.
 
 ---
 
