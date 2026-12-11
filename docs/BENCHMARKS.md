@@ -840,3 +840,51 @@ collapse, not its warmup.
 profile was changed. The property test is now the regression guard: a wrong
 phase level, a ramp read backwards, a boundary that double-counts, or a
 past-the-end drop to zero each fails it with the scenario and duration named.
+
+## 14. Graph validation: cost at the legal limits and finding uniqueness
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/graph-compiler -am \
+  -Dtest=TopologyValidationBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`TopologyValidationBenchmarkTest` runs the production `TopologyValidator` with
+every validator over three shapes. The **maximum legal** shape is 500 nodes and
+exactly 2 000 edges, every node carrying a config at the documented entry budget
+(32 entries, 3 840 characters, under the 4 096-byte cap); edges only point
+forward, so it is a DAG, and it deliberately contains a dead subsystem -- 100
+nodes connected to each other but with no path from the only entry point -- so
+the run produces a hundred distinct warnings and a de-duplication defect would
+show. The **long chain** is 500 nodes in one path, the deepest legal shape for
+the recursive parts. The **fully connected** shape is 45 nodes with every
+ordered pair as an edge (1 980, the densest under the cap); it is cyclic by
+construction, so validation ends in a bounded rejection. Each shape is warmed
+up for 200 validations and timed over 1 000; percentiles are nearest-rank over
+the sorted nanosecond times, all times in milliseconds.
+
+| shape | nodes | edges | findings | p50 | p95 | p99 | max |
+| --- | --: | --: | --: | --: | --: | --: | --: |
+| maximum legal | 500 | 2 000 | 101 | 2.292 | 3.533 | 4.316 | 15.347 |
+| long chain | 500 | 499 | 2 | 0.489 | 1.575 | 2.242 | 2.927 |
+| fully connected | 45 | 1 980 | 10 | 0.396 | 0.742 | 0.895 | 2.420 |
+
+**Reading.** The maximum legal topology's p99 is 4.32 ms against the 50 ms
+criterion -- 11.6x headroom -- so the limits are not near any cost cliff, and
+the 15.35 ms worst run is a single outlier rather than a tail (p95 is 3.53 ms).
+The chain shows the depth cost is negligible at the legal depth, and the dense
+rejection stays under a millisecond at p99 because the cycle search is bounded
+at 10 reports. Finding uniqueness is exact on every shape: the 101 findings of the
+maximum case (100 `UNREACHABLE_NODE` plus one `SINGLE_NETWORK_NODE`), the two
+of the chain and the ten cycle findings of the dense graph are all distinct by
+(field, code, message) -- collecting every finding into one result instead of
+failing fast never emits the same one twice. A repeat inside the full module
+suite measured p99 4.69 ms (maximum legal), 3.86 ms (chain) and 1.25 ms
+(dense): run-to-run noise on the shared machine, same conclusion.
+
+**Decision: KEEP.** The multi-stage validator is cheap at the documented limits
+and its one-round-trip reporting is duplicate-free, so no validator was changed.
+The benchmark is the regression guard: a validator that starts reporting the
+same finding twice, or a validation path that crosses the 50 ms p99 budget at
+500 nodes / 2 000 edges, fails it.

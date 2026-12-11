@@ -104,7 +104,16 @@ certain of are marked **(verify)**; no URLs were invented.
   long chain); measure validation wall time and that every finding is unique.
   Criterion: p99 under 50 ms at the maximum legal topology and no duplicate
   findings.
-- **Decision: KEEP** -- limits, ordering and one-round-trip reporting are
+- **Decision: KEEP** -- benchmarked (`TopologyValidationBenchmarkTest`; full
+  table in `docs/BENCHMARKS.md` 14). At the legal maximum -- 500 nodes, 2 000
+  edges, every node's config at the 32-entry budget -- validation takes 2.29 ms
+  at p50 and 4.32 ms at p99 against the 50 ms criterion (15.35 ms worst run);
+  the 500-node chain is 0.49 / 2.24 ms and the fully connected 45-node graph
+  (1 980 edges, rejected by the bounded cycle report) is 0.40 / 0.90 ms. The
+  maximum case returns 101 findings (100 unreachable nodes in a deliberate dead
+  subsystem plus one single-network note) with no repeated
+  (field, code, message), so collecting every finding instead of failing fast
+  does not duplicate one. Limits, ordering and one-round-trip reporting are
   deliberately specified and tested; a policy engine would add a runtime without
   removing a single validator.
 
