@@ -960,3 +960,60 @@ it. The enumeration is now Johnson's algorithm, its output is complete up to the
 cap, and the test is the regression guard: a detector that misses a distinct
 cycle under the cap, reports a cycle that does not exist, or crosses the 50 ms
 p99 budget at 500 nodes fails it.
+
+## 16. Topological scheduling: order independence and cost at 500 nodes
+
+Reproduce with:
+
+```bash
+./mvnw -pl services/graph-compiler -am \
+  -Dtest=TopologicalSortBenchmarkTest -Dsurefire.failIfNoSpecifiedTests=false test
+```
+
+`TopologicalSortBenchmarkTest` drives the production `TopologicalSorter` over
+three 500-node shapes, each rebuilt from scratch for every sample so no object
+or identity hash survives between runs: a **chain** (one path, the deepest
+shape), a **fan-out** (one root feeding 499 leaves, so 499 nodes are ready at
+once and the priority queue's tie-break runs on every poll) and a **random DAG**
+(500 nodes, 1 998 forward edges -- the legal cap is 2 000 -- seeded so the shape
+is identical in every JVM). Determinism is 1 000 reconstructions per shape with
+the node and edge declaration order shuffled, each order compared with the
+first; the plan's "separate JVMs" is also done literally: three child JVMs per
+shape print their order and it is diffed against the parent's reference,
+because hash iteration order can differ between JVM runs even when it cannot
+within one. Cost is 200 warmup sorts then 1 000 timed, nearest-rank percentiles;
+the graph is built once outside the timed region because this entry is the
+sort, and construction is measured under its own entry. All times in
+milliseconds.
+
+| shape | nodes | edges | p50 | p95 | p99 | max |
+| --- | --: | --: | --: | --: | --: | --: |
+| chain | 500 | 499 | 0.167 | 0.237 | 0.459 | 2.586 |
+| fan-out | 500 | 499 | 0.278 | 0.450 | 0.837 | 1.240 |
+| random DAG | 500 | 1 998 | 0.415 | 0.806 | 1.316 | 1.979 |
+
+| shape | shuffled reconstructions | fresh JVMs | order mismatches |
+| --- | --: | --: | --: |
+| chain | 1 000 | 3 | 0 |
+| fan-out | 1 000 | 3 | 0 |
+| random DAG | 1 000 | 3 | 0 |
+
+**Reading.** The order is a function of the graph alone: 3 000 reconstructions
+with shuffled declaration order and nine independent JVMs produced zero
+mismatches, so the `PriorityQueue` tie-break, not `HashMap` iteration order or
+input order, decides the result. The order is also exactly right, not merely
+stable -- the chain comes out `n0..n499`, and the fan-out is the root followed
+by the 499 leaves in lexicographic id order, which is the tie-break observed
+directly. The cost is a fraction of a millisecond at the 500-node limit: the
+worst p99 is the random DAG's 1.32 ms against the 5 ms criterion (3.8x
+headroom), the chain is 0.46 ms, and the widest ready set -- the case that
+would expose a linear scan in place of the heap -- is 0.84 ms. Even the single
+worst run of any shape (2.59 ms, chain) is inside the budget, so the one-priority-
+queue claim holds with room for noise on a shared machine.
+
+**Decision: KEEP.** Determinism is a product requirement (reproducible
+evaluation) and it is now measured across input order and JVM identity, while
+the cost stays far under the criterion; no alternative was adopted. The test is
+the regression guard: a sort that starts depending on insertion or hash order,
+that loses the id tie-break, or that crosses the 5 ms p99 budget at 500 nodes
+fails it.

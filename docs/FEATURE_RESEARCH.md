@@ -165,8 +165,17 @@ certain of are marked **(verify)**; no URLs were invented.
 - **Benchmark:** 500-node chain, fan-out and random DAG; compile each 1 000 times
   in separate JVMs and diff the orders. Criterion: byte-identical order across
   runs and under 5 ms per sort at 500 nodes.
-- **Decision: KEEP** -- determinism is a product requirement (reproducible
-  evaluation), and the cost is one priority queue.
+- **Decision: KEEP** -- benchmarked (`TopologicalSortBenchmarkTest`; full table
+  in `docs/BENCHMARKS.md` 16). At 500 nodes the sort's p99 is 0.46 ms for a
+  chain, 0.84 ms for a fan-out (499 nodes ready at once) and 1.32 ms for a
+  2 000-edge random DAG, against the 5 ms criterion -- the priority queue costs
+  a fraction of a millisecond, and even the worst single run (2.59 ms) fits.
+  Order is independent of everything it should be: 3 000 reconstructions with
+  shuffled node/edge declaration order and nine fresh child JVMs produced zero
+  mismatches, and the output is exactly the forced chain order and
+  root-then-lexicographic leaves for the fan-out, so the id tie-break is what
+  decides. Determinism is a product requirement (reproducible evaluation) and
+  it now has a regression guard; no alternative was adopted.
 
 ### 2.4 Structural graph metrics
 - **Where:** `services/graph-compiler` -- `GraphMetricsCalculator`.
