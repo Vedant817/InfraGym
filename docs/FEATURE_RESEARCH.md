@@ -788,9 +788,20 @@ certain of are marked **(verify)**; no URLs were invented.
 - **Benchmark:** k6 mix of list/save/unsave at 150 VUs; measure p95 and assert
   no duplicate rows after concurrent double-saves. Criterion: p95 under 250 ms
   and exactly one row per pair.
-- **Decision: KEEP** -- correct by primary key and too small to optimise before
-  it is measured. Not executed: its benchmark is a k6 mix against the live
-  stack.
+- **Decision: KEEP, with the concurrent save fixed** -- benchmarked
+  (`infrastructure/loadtest/saved-lists.js` and `SavedListConcurrencyTest`; full
+  table in `docs/BENCHMARKS.md` 28). Two 150-VU runs served 6 481 / 6 516
+  requests with 0 failures and 0 duplicate rows over 1 266 / 1 273 double-saves;
+  the list read is 11-31 ms at the median, but its p95 is 418-495 ms, so the
+  250 ms target is **not met** on this shared VM (save 246-260, unsave
+  122-137). The service's own actuator shows the list averaging 14.5 ms with a
+  359 ms max, and even the trivial unsave sees a 1.93 s client max, so the tail
+  is queueing in front of the service -- §3 already places saturation between
+  100 and 250 read-only VUs -- not the saved-list query. The double-save did
+  find a real bug: check-then-insert let both callers insert and the loser got
+  a duplicate-key 500 (11 of 25 at 3 VUs; 7 of 8 racers in the first JUnit
+  round). It is now one `ON CONFLICT DO NOTHING` insert (as
+  `SubmissionEventRepository.append`), green over 10 rounds x 8 racers.
 
 ### 6.6 Discussions
 - **Where:** `services/design-service` -- `DiscussionService`,

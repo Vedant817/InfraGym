@@ -56,17 +56,18 @@ class SavedProblemServiceTest {
     }
 
     @Test
-    void savingTwiceStoresOnce() {
+    void savingIsOneAtomicInsertPerCall() {
         ProblemEntity problem = published();
         when(problems.findById(problem.getId())).thenReturn(Optional.of(problem));
-        var key = new SavedProblemEntity.Key("solver", problem.getId());
-        when(saved.findById(key)).thenReturn(Optional.empty(),
-                Optional.of(SavedProblemEntity.of("solver", problem.getId())));
 
         service.saveProblem("solver", problem.getId());
         service.saveProblem("solver", problem.getId());
 
-        verify(saved, times(1)).save(any(SavedProblemEntity.class));
+        // Idempotency is the conflict clause's, not a read-modify-write: both calls
+        // reach the database and the primary key keeps one row (SavedListConcurrencyTest
+        // proves that under a real race).
+        verify(saved, times(2)).insertIfAbsent(eq("solver"), eq(problem.getId()), any());
+        verify(saved, never()).save(any(SavedProblemEntity.class));
     }
 
     @Test
@@ -78,7 +79,7 @@ class SavedProblemServiceTest {
         assertThatThrownBy(() -> service.saveProblem("solver", draft.getId()))
                 .isInstanceOf(ResponseStatusException.class);
 
-        verify(saved, never()).save(any(SavedProblemEntity.class));
+        verify(saved, never()).insertIfAbsent(anyString(), any(UUID.class), any());
     }
 
     @Test

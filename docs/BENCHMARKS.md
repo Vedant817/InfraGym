@@ -1807,3 +1807,88 @@ and nothing was changed: the benchmark is the timezone boundary test. The test
 is the regression guard: a current streak that ignores the yesterday rule, a
 duplicate counted twice, a future day taken as current, a leap day treated as
 a gap, or a DST day breaking a run fails it with the shape and the set.
+
+## 28. Saved lists: the concurrent double-save race, and the list/save/unsave mix at 150 VUs
+
+Reproduce with (the k6 profile needs the compose stack; the JUnit test reuses
+the running Postgres when the URI is passed, otherwise it starts a container):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.services.yml up -d
+
+MSYS_NO_PATHCONV=1 docker run --rm --network archforge_default \
+  -v "$(pwd)/infrastructure/loadtest:/scripts:ro" \
+  -e BASE_URL=http://api-gateway:8080 -e LOADTEST_VUS=150 \
+  grafana/k6:latest run /scripts/saved-lists.js
+
+./mvnw -pl services/design-service -am \
+  -Dtest=SavedListConcurrencyTest -Dsurefire.failIfNoSpecifiedTests=false \
+  -Darchforge.test.postgres-url=jdbc:postgresql://localhost:15432/archforge \
+  -Darchforge.test.postgres-user=archforge -Darchforge.test.postgres-password=archforge \
+  -Duser.timezone=UTC test
+```
+
+`infrastructure/loadtest/saved-lists.js` is the k6 mix: one account per virtual
+user (the list is owner-scoped and the gateway rate-limits per user), and per
+iteration `GET /problems/saved`, two concurrent `POST`s of the same problem,
+`GET` again, `DELETE` -- five requests per six seconds, ~50/minute per user
+under the 60/minute budget. The double-save is the matrix's "concurrent
+double-save": the VU asserts both saves return 204 and that the list still
+contains the problem exactly once. Each run is a 60 s profile (10 s ramp, 40 s
+hold, 10 s down) at 150 VUs; the summary is k6's nearest-rank percentile over
+the whole run.
+
+`SavedListConcurrencyTest` is the same race in the small: eight callers
+released on a barrier against one published problem, ten rounds with a fresh
+user each. Every caller must succeed, and exactly one row must remain.
+Postgres is real because the race lives in the gap between a read and a commit;
+the test creates its own schema and drops it, like the other Postgres tests.
+
+The race, before and after the fix:
+
+| run | double-saves / racers | failed saves | duplicate rows seen |
+| --- | --: | --: | --: |
+| 3-VU k6 smoke, old code | 25 | 11 (HTTP 500, duplicate key) | 0 |
+| `SavedListConcurrencyTest`, old code | 8 in round 0 | 7 | 0 |
+| `SavedListConcurrencyTest`, fixed | 10 rounds x 8 | 0 | 0 |
+| 150-VU k6, fixed, run 1 | 1 266 | 0 | 0 |
+| 150-VU k6, fixed, run 2 | 1 273 | 0 | 0 |
+
+The two 150-VU runs on the fixed code (all times in milliseconds):
+
+| run | VUs | requests | failures | list p95 (median) | save p95 (median) | unsave p95 (median) | duplicate rows |
+| --- | --: | --: | --: | --: | --: | --: | --: |
+| 1 | 150 | 6 481 | 0 | 495.44 (31.2) | 260.37 (34.8) | 137.03 (24.6) | 0 / 1 266 |
+| 2 | 150 | 6 516 | 0 | 418.39 (11.4) | 245.51 (14.4) | 122.13 (12.2) | 0 / 1 273 |
+
+Server-side, from the design service's own actuator after the runs (all
+requests: 13 018, 249.36 s total, max 1.384 s):
+
+| endpoint | requests | total | mean | max |
+| --- | --: | --: | --: | --: |
+| `GET /problems/saved` | 5 078 | 73.49 s | 14.5 ms | 359 ms |
+| `POST`/`DELETE /problems/{id}/save` | 7 617 | 128.39 s | 16.9 ms | 324 ms |
+
+**Reading.** The pair-uniqueness half of the criterion passes and the p95 half
+does not. Zero requests failed and no list ever showed a problem twice, but the
+250 ms p95 target was missed on the list GET in both runs (495 / 418 ms; the
+save sat at 260 / 246, the unsave at 137 / 122). The miss is queueing in front
+of the service, not the saved-list query: the service itself averages ~15 ms
+with a 359 ms max, and the trivial unsave also has a 1.93 s client max --
+section 3 already places this platform's saturation between 100 and 250
+read-only VUs on the shared 1.85 GiB Docker VM. What the double-save really
+found is a correctness bug: `saveProblem` was check-then-insert, so two
+concurrent saves both read no row, both inserted, and the loser got a
+duplicate-key 500 (11 of 25 at 3 VUs, 7 of 8 racers in the first JUnit round).
+The insert is now one `ON CONFLICT DO NOTHING` statement -- the same pattern
+`SubmissionEventRepository.append` already uses -- so there is no window, and
+the first save's timestamp is kept. The counterexample is green and the 150-VU
+runs have no failed request.
+
+**Decision: KEEP, with the concurrent save fixed.** The (user, problem) key is
+still the right shape, and none of the researched alternatives (Redis sets, a
+materialised view, event sourcing) addresses a p95 dominated by shared-VM
+queueing while the list read costs 15 ms server-side. The k6 profile and
+`SavedListConcurrencyTest` are the regression guards: a save path that returns
+500 under a race, a list that shows a pair twice, or a further p95 collapse
+fails them.

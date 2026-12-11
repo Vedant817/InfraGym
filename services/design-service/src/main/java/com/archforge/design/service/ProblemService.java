@@ -345,16 +345,17 @@ public class ProblemService {
 
     // ------------------------------------------------------------------ saved lists
 
-    /** Saves a published problem for the caller. Saving twice is a no-op. */
+    /**
+     * Saves a published problem for the caller. Saving twice is a no-op, including
+     * when the two saves race: the insert absorbs the conflict instead of the
+     * second caller failing on the primary key.
+     */
     @Transactional
     public void saveProblem(String userId, UUID problemId) {
         problems.findById(problemId)
                 .filter(problem -> problem.getStatus().isPublic())
                 .orElseThrow(ProblemService::notFound);
-        var key = new com.archforge.design.domain.SavedProblemEntity.Key(userId, problemId);
-        if (saved.findById(key).isEmpty()) {
-            saved.save(com.archforge.design.domain.SavedProblemEntity.of(userId, problemId));
-        }
+        saved.insertIfAbsent(userId, problemId, java.time.Instant.now());
     }
 
     /** Removes a saved problem. Removing one that is not saved is a no-op. */
